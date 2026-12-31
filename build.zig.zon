@@ -1,0 +1,13 @@
+.{
+    .name = .kunaui,
+    .version = "0.0.1",
+    .dependencies = .{
+        .nanoui = .{
+            .url = "git+https://github.com/justrach/nanoui?ref=v0.16.0#d339976462136a8d54f9e9571abfe39cbc77b184",
+            .hash = "nanoui-0.16.0-we0KMWrpgwDiw8oghJNj2vS6i2lD5kCNRR0K-KYKTbl3",
+        },
+    },
+    .minimum_zig_version = "0.17.1",
+    .paths = .{ "build.zig", "build.zig.zon", "build-support", "src", "kuna", "plugins/kunaui.agent.js", "plugins/install.sh", "plugins/install.ps1", "README.md", "README.en.md", "site/assets/workspace.webp", "LICENSE.txt" },
+    .fingerprint = 0x160944ed7c68d395,
+}

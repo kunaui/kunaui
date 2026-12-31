@@ -1,0 +1,34 @@
+{
+  "schema": "re-probe/1",
+  "kind": "cli",
+  "cmd": [
+    "{{KUNA}}",
+    "decompile",
+    "{{BIN}}",
+    "main",
+    "--assert",
+    "prototype"
+  ],
+  "timeout_s": 120,
+  "repeat": 1,
+  "target": {
+    "binary_rel": "decompiler/crates/kuna-analysis/tests/fixtures/midstring_x86_64",
+    "binary_sha256": "1a4cc3ca2bc124f6228923046c0859465234c2269dae6d4bfe5c1554feb2c682",
+    "binary_size": 16072,
+    "binary_source": "in-repo",
+    "in_repo_path": "decompiler/crates/kuna-analysis/tests/fixtures/midstring_x86_64",
+    "selector": "main",
+    "selector_kind": "name"
+  },
+  "expect": {
+    "exit_code": {
+      "ne": 0
+    },
+    "stderr_matches": [
+      "ONE argument",
+      "quote it",
+      "--assert \"prototype main int main"
+    ]
+  },
+  "notes": "An unquoted --assert lets the shell split the directive, and the old error named the CONTENT it wanted while saying nothing about the shape. The hint is asserted because the diagnostic IS the behaviour here. Filed originally with the claim that five round-3 testers hit this: they did NOT. Their probes were correctly quoted and they had found a real, separate defect. See docs/re-pipeline.md."
+}

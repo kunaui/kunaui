@@ -1,0 +1,184 @@
+<decompilertest>
+<binaryimage arch="x86:LE:64:default:gcc">
+<!--
+    Type-recovery campaign, gzip -O2 (stripped): `gzip_base_name` @0xd290 is
+    `endbr64; jmp last_component` - it hands its own rdi to the callee and
+    returns what the callee returns - and kuna printed
+
+        void sub_d290(void) { sub_dfd0(); } // tail-call
+
+    while recovering the callee as `char *sub_dfd0(char *a0)` in the same run.
+    DWARF says `char *gzip_base_name(char const *fname)`.  coreutils df
+    `dir_name` (`call mdir_name; test %rax,%rax; ...`) is the same shape without
+    the tail call.
+
+    Root cause (P4, active-input trial scoring).  A call's argument trials come
+    from `Heritage::guardCalls` (heritage.cc:1444), one per HERITAGED storage
+    range, and a range is heritaged only when some op of the function reads or
+    writes it.  `fwd` and `fwdtest` below never name rdi, so their calls get no
+    rdi trial, no argument, and neither function gets the parameter it
+    forwards.  Where rdi is heritaged, `AncestorRealistic::execute`
+    (funcdata_varnode.cc:2159) refuses an input Varnode at the call slot anyway.
+
+    This harness decompiles ONE function from a byte image: no callee was
+    decompiled first, so `target` has stated nothing about itself and the
+    `protoorder` statement the rule reads in a whole-binary `decompile-all`
+    is absent.  The callee's own body still speaks: its bounded entry decode
+    (the `calleedeadarg` probe) reads rdi before writing it, for a value that
+    reaches something, and nothing in rsi.  With nothing stated, `option
+    passthrough on` takes that leading run of argument registers as the
+    callee's list, so pass 2 gives both forwarding functions the parameter
+    and both calls the argument.  Pass 1 (`off`) is the bug.
+
+    The POSITIVE witness is the same code as a real program,
+    decompiler/crates/kuna-analysis/tests/fixtures/passthrough_x86_64 (source
+    beside it), under `make test-cli`:
+    tests/cli/passthrough-gives-a-forwarding-function-its-parameter.json
+    renders `char * sub_401019(char *a0) { return sub_401000(a0); }` and
+    `void sub_40101b(char *a0)`, and keeps the clobbered and variadic controls
+    unchanged; tests/cli/passthrough-off-leaves-the-forwarded-register-unread.json
+    is its option-off arm.
+
+    Stage / sub-stage: P4 "active-input-trial-scoring".  The P0 assertion
+    `option passthrough on|off` decides whether a register the function
+    forwards untouched to a callee whose recovered prototype reads it is an
+    argument (and the function's parameter).  Pass 1 is `off`, pass 2 the
+    default `on`.
+
+    The Go-marked ELF below covers the same claim after gomorestack folds a
+    cold AX/BX spill arm: with nothing declared, `read_word` and `read_text`
+    read AX and AX/BX on entry, so the wrappers forward them.  Each wrapper is
+    also decompiled with an explicit callee declaration.  Both declared calls
+    retain all their operands, and all four selected bodies omit the growth
+    call.  The Go callee-first positives are the two cold-spill probes in
+    tests/cli/.
+
+    passthrough_varerr_x86_64.o (gcc -O2, recipe in its .c) is the variadic
+    control: check reads rdi and, past `x > 5`, calls the variadic err with
+    rsi..r9 untouched, which err's register-save prologue stores.  check's
+    run through that call reaches r9, the last argument register, which is
+    no arity claim, so wrap forwards rdi alone and not six registers.
+-->
+<bytechunk space="ram" offset="0x401000">
+4889f80fb61784d2740e4883c70180fa2f75f04889f8ebebc3ebe54883ec08e8
+dcffffff4885c074054883c408c3e88d00000031c0c34883ec08e8f4ffffff48
+83c408ebbb4883ec384889742408488954241048894c24184c894424204c894c
+2428488b4424084801f84883c438c331c0ebd2488d3d860f0000e89affffff48
+8d3d7a0f0000e890ffffff488d3d6e0f0000e89fffffffbf03000000be040000
+00e8c9ffffffbf05000000be0600000031c0e88effffffb83c00000031ff0f05
+b83c000000bf010000000f05f4
+</bytechunk>
+<symbol space="ram" offset="0x401000" name="target"/>
+<symbol space="ram" offset="0x401019" name="fwd"/>
+<symbol space="ram" offset="0x40101b" name="fwdtest"/>
+<symbol space="ram" offset="0x401033" name="helper"/>
+<symbol space="ram" offset="0x401036" name="fwdclob"/>
+<symbol space="ram" offset="0x4010c0" name="halt"/>
+</binaryimage>
+<script>
+  <!-- kuna: tailform default-on; this test pins the binary's own function-tail return layout -->
+  <com>option tailform off</com>
+  <com>echo passthrough output begins</com>
+  <com>option protoorder off</com>
+  <com>option passthrough off</com>
+  <com>lo fu fwd</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>lo fu fwdtest</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>option passthrough on</com>
+  <com>lo fu fwd</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>lo fu fwdtest</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>clear architecture</com>
+  <com>load file decompiler/crates/kuna-analysis/tests/fixtures/go_live_forward_amd64</com>
+  <com>option tailform off</com>
+  <com>read symbols</com>
+  <com>lo fu forward_word</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>lo fu forward_text</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>parse line extern void read_word(uint8 *value);</com>
+  <com>lo fu forward_word</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>parse line extern void read_text(int8 word,int8 length);</com>
+  <com>lo fu forward_text</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>echo passthrough output ends</com>
+  <com>clear architecture</com>
+  <com>load file decompiler/crates/kuna-analysis/tests/fixtures/passthrough_varerr_x86_64.o</com>
+  <com>read symbols</com>
+  <com>option protoorder off</com>
+  <com>lo fu wrap</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>quit</com>
+</script>
+<stringmatch name="passthrough #1: off, the tail-call thunk never names rdi, so it has no parameter" min="1" max="1">void fwd\(void\)</stringmatch>
+<stringmatch name="passthrough #1b: on, the callee's body reads rdi, so the thunk forwards it as its parameter" min="1" max="1">void fwd\(unsigned long a0\)</stringmatch>
+<stringmatch name="passthrough #2: off, the function that tests the result never names rdi either, and has no parameter" min="1" max="1">void fwdtest\(void\)</stringmatch>
+<stringmatch name="passthrough #2b: on, it forwards rdi too" min="1" max="1">void fwdtest\(unsigned long a0\)</stringmatch>
+<!-- Match all printed bodies between the markers. The off pass passes
+     nothing; the on pass passes what each callee's body reads. Whole Go
+     bodies prohibit a growth call in every pass, including after explicit
+     call declarations. -->
+<stringmatch name="passthrough #3: off passes nothing; on passes the registers each unstated callee's body reads" min="1" max="1">^\s*passthrough output begins$
+^\s*$
+^void fwd\(void\)$
+^\{$
+^  target\(\);(?: // tail-call)?$
+^\}$
+^\s*$
+^void fwdtest\(void\)$
+^\{$
+^  if \(target\(\)\)$
+^    return;$
+^  halt\(\);(?: // [^()]*)?$
+^\}$
+^\s*$
+^void fwd\(unsigned long a0\)$
+^\{$
+^  target\(a0\);(?: // tail-call)?$
+^\}$
+^\s*$
+^void fwdtest\(unsigned long a0\)$
+^\{$
+^  if \(target\(a0\)\)$
+^    return;$
+^  halt\(\);(?: // [^()]*)?$
+^\}$
+^\s*$
+^void forward_word\(unsigned long a0\)$
+^\{$
+^  read_word\(a0\);$
+^\}$
+^\s*$
+^void forward_text\(unsigned long a0,unsigned long a1\)$
+^\{$
+^  unsigned long v[0-9]+;(?: // [^()]*)?$
+^\s*$
+^  v[0-9]+ = a0;$
+^  read_text\(a0,a1\);$
+^\}$
+^\s*$
+^void forward_word\([^()]*\)$
+^\{$
+^  read_word\(a0\);$
+^\}$
+^\s*$
+^void forward_text\([^()]*\)$
+^\{$
+^  read_text\(a0,a1\);$
+^\}$
+^\s*passthrough output ends$</stringmatch>
+<stringmatch name="passthrough #4: a callee whose error path calls a variadic takes only the register its body reads" min="1" max="1">^  return check\(a0\) \+ 3;$</stringmatch>
+<stringmatch name="passthrough #4b: and not the five the variadic's register-save prologue stores" min="0" max="0">check\(a0,a1</stringmatch>
+</decompilertest>

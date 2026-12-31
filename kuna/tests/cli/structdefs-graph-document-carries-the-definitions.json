@@ -1,0 +1,42 @@
+{
+  "schema": "re-probe/1",
+  "kind": "cli",
+  "timeout_s": 120,
+  "cmd": [
+    "{{KUNA}}",
+    "decompile-graph",
+    "{{BIN}}",
+    "--functions",
+    "main",
+    "--option",
+    "structdefs",
+    "on"
+  ],
+  "cwd": "{{WORK}}",
+  "env": {
+    "SLEIGHHOME": "{{SPECS}}"
+  },
+  "expect": {
+    "exit_code": {
+      "eq": 0
+    },
+    "stdout_is_json": true,
+    "json": [
+      {
+        "path": "functions[*].codeC",
+        "op": "contains",
+        "value": "struct option {\n    char *name;"
+      }
+    ]
+  },
+  "target": {
+    "binary_rel": "decompiler/crates/kuna-analysis/tests/fixtures/datasyms_faillog_x86_64",
+    "binary_sha256": "d3b414256e4878f86ff281a7f315b399116c95cf930f0654aecc2125c7ff9578",
+    "binary_size": 22992,
+    "binary_source": "in-repo",
+    "in_repo_path": "decompiler/crates/kuna-analysis/tests/fixtures/datasyms_faillog_x86_64",
+    "selector": "main",
+    "selector_kind": "name"
+  },
+  "notes": "decompile-graph's document is per-function C with no header artifact, so the definitions have to ride in `codeC` -- the same place `decompile-all` puts them in `code`. The suppression that keeps them out of a decompile-project body is keyed on that export's header, not on asking for a prototype, which this surface also does."
+}

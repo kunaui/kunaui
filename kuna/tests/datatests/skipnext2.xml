@@ -1,0 +1,21 @@
+<decompilertest>
+<binaryimage arch="Toy:BE:32:builder.align2:default">
+<!--
+  Test SLEIGH inst_next2 functionality via the Toy "skeq", (skip if equal) instruction     
+-->
+<bytechunk space="ram" offset="0x10">
+0a0acec58000c0abdfcaf400
+</bytechunk>
+<symbol name="skipinst" space="ram" offset="0x10"/>
+</binaryimage>
+<script>
+  <!-- kuna: returndup auto re-spells the returns of optimized functions; this test pins the structured form -->
+  <com>option returndup record</com>
+  <com>lo fu skipinst</com>
+  <com>decompile</com>
+  <com>print C</com>
+  <com>quit</com>
+</script>
+<stringmatch name="Skip Instruction #1" min="1" max="1">if \(a0 != 5\)</stringmatch>
+<stringmatch name="Skip Instruction #2" min="1" max="1">v1 = a1 \+ 10;</stringmatch>
+</decompilertest>

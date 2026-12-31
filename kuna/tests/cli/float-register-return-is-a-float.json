@@ -1,0 +1,44 @@
+{
+  "schema": "re-probe/1",
+  "probe_id": "a-363e62bf347e",
+  "kind": "cli",
+  "cmd": [
+    "{{KUNA}}",
+    "decompile-all",
+    "{{BIN}}"
+  ],
+  "cwd": "{{WORK}}",
+  "env": {
+    "SLEIGHHOME": "{{SPECS}}"
+  },
+  "stdin": null,
+  "timeout_s": 120,
+  "repeat": 1,
+  "target": {
+    "binary_rel": "decompiler/crates/kuna-analysis/tests/fixtures/floatret_cm4.o",
+    "binary_sha256": "79336407e43b016799478c45d8ead97245d3cca106fb0d9b28c01ef80a833f07",
+    "binary_size": 1728,
+    "binary_source": "in-repo",
+    "in_repo_path": "decompiler/crates/kuna-analysis/tests/fixtures/floatret_cm4.o",
+    "selector": "qnanf_",
+    "selector_kind": "name"
+  },
+  "expect": {
+    "exit_code": {
+      "eq": 0
+    },
+    "stdout_matches": [
+      "float qnanf_\\(void\\)",
+      "return NAN;",
+      "v2 = qnanf_\\(\\);",
+      "\\.from = 0x7fc00123 \\}\\)\\.to;"
+    ],
+    "stdout_absent": [
+      "0x7fc00000",
+      "\\(float\\)qnanf_",
+      "float third\\(",
+      "return 0x7fc00123;"
+    ]
+  },
+  "notes": "Cortex-M4F: qnanf_ returns the quiet NaN in s0 and logish tail-calls it, so qnanf_ prints NAN and logish hands it back, not (float)qnanf_() of an unsigned int (2143289344.0). qp's payload NaN keeps its exact bits, as a float reinterpreted from them under the default preset's hard-float contract; third returns its double whole."
+}

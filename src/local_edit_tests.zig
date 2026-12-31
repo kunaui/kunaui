@@ -1,0 +1,70 @@
+const std = @import("std");
+const ui = @import("nanoui").ui;
+const App = @import("app.zig").State;
+const support = @import("test_support.zig");
+const rewrite = @import("local_rewrite.zig");
+const expect = std.testing.expect;
+const a = std.testing.allocator;
+const io = std.testing.io;
+const sample = @import("config").root ++ "/tests/fixtures/got-slot-noreturn/status_x86_64.so";
+
+fn select(t: *ui.Tester, text: []const u8, col: usize) !void {
+    const r = t.findText(text) orelse return error.MissingSource;
+    t.click(r.x + r.w * @as(f32, @floatFromInt(col)) / @as(f32, @floatFromInt(text.len)), r.y + r.h / 2);
+    t.settle(0.12);
+}
+
+test "拆分局部变量 · 仅修改指定身份、保留地址、离线恢复与合并撤销" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.cwd().copyFile(sample, tmp.dir, "app.so", io, .{});
+    const file = try tmp.dir.realPathFileAlloc(io, "app.so", a);
+    defer a.free(file);
+    const db = try std.mem.concat(a, u8, &.{ file, ".kdb" });
+    defer a.free(db);
+    var app = App.init(a, io);
+    defer app.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(a, .init(&app, App.view), .{ .width = 1200, .height = 780, .scale = 1 });
+    defer t.deinit();
+    const w = &app.workspace;
+    w.open(file);
+    try support.finish(&app, &t);
+    w.openAt(0x1000, .pseudocode);
+    try support.finish(&app, &t);
+    try select(&t, "  status = (a0) ? 1 : 0;", 5);
+    const original = w.page().?;
+    const line = w.panels.code_line.?;
+    try std.testing.expectError(error.Assignment, rewrite.plan(original, .{ .kind = .split, .target = "status", .value = "part", .line = line, .site = 0x1008 }));
+    try expect(t.shortcut(.{ .key = 's', .shift = true }));
+    t.settle(0.15);
+    try expect(w.dialog == .split_local);
+    t.typeText("a0");
+    t.settle(0.1);
+    try expect(!t.hasText("应用拆分") and t.containsText("已被使用"));
+    w.input.set("phase");
+    t.settle(0.1);
+    try support.clickTop(&t, "应用拆分");
+    try support.finish(&app, &t);
+    const p = w.page().?;
+    try expect(t.containsText("error(phase,0,\"status\")") and p.index.locals.len == 3);
+    try expect(p.index.locals[1].uses == 0 and p.index.locals[2].uses == 2);
+    try std.testing.expectEqualSlices(u64, &.{ 0x100c, 0x101c }, p.index.locals[2].addresses);
+    try select(&t, "  phase = (a0) ? 1 : 0;", 4);
+    try expect(t.shortcut(.{ .key = 'm', .shift = true }));
+    t.settle(0.15);
+    try support.clickTop(&t, "status");
+    try support.clickTop(&t, "应用合并");
+    try support.finish(&app, &t);
+    try expect(w.page().?.index.locals.len == 2 and t.containsText("error(status,0,\"status\")"));
+    try expect(t.shortcut(.{ .key = 'z', .ctrl = true }));
+    try support.finish(&app, &t);
+    try expect(t.containsText("phase = (a0)"));
+    w.save(db);
+    try support.finish(&app, &t);
+    try tmp.dir.deleteFile(io, "app.so");
+    w.open(db);
+    try support.finish(&app, &t);
+    try expect(w.offline and w.page().?.index.locals.len == 3 and t.containsText("error(phase,0,\"status\")"));
+    try expect(w.page().?.sourceSlot(line, 0x100c) != null);
+}

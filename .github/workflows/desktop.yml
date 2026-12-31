@@ -1,0 +1,193 @@
+name: Desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+            app: zig-out/Kunaui.app/Contents/MacOS/kunaui
+            artifact: kunaui-macos-arm64
+            zig_args: -Dtarget=aarch64-macos.13.0
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            app: zig-out/bin/kunaui.exe
+            artifact: kunaui-windows-x64
+            zig_args: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: 1.90.0-${{ matrix.target }}
+      VCPKG_DISABLE_METRICS: '1'
+      VCPKG_BINARY_SOURCES: clear
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: '0.17.1'
+          use-cache: false
+          use-tool-cache: false
+
+      - name: 安装 Rust
+        run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
+
+      - name: 获取 vcpkg
+        if: runner.os == 'Windows'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: microsoft/vcpkg
+          ref: 56bb2411609227288b70117ead2c47585ba07713 # 2026.04.27
+          path: vcpkg
+          persist-credentials: false
+
+      - name: 安装 Windows 静态库
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:VCPKG_ROOT = Join-Path $env:GITHUB_WORKSPACE 'vcpkg'
+          "VCPKG_ROOT=$env:VCPKG_ROOT" >> $env:GITHUB_ENV
+          .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\vcpkg\vcpkg.exe install curl:x64-windows-static-md sqlite3:x64-windows-static-md
+
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: '3.12.10'
+
+      - name: 安装截图检查工具
+        run: 'python -m pip install --disable-pip-version-check --only-binary=:all: Pillow==12.2.0'
+
+      - name: 构建桌面应用
+        run: zig build -Doptimize=ReleaseSmall -Dcpu=baseline ${{ matrix.zig_args }} --summary all
+
+      - name: 离屏测试 IL2CPP 和分屏行标记
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: zig build test --system zig-pkg -Dportable=true -Dtest-filter=IL2CPP -Dtest-filter=linked_tests --summary all
+
+      - name: 检查安装包和离屏截图
+        shell: python
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          import ctypes
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+          from PIL import Image
+
+          app = Path(os.environ['APP']).resolve(strict=True)
+          if sys.platform == 'darwin':
+              subprocess.run(['plutil', '-lint', app.parents[1] / 'Info.plist'], check=True)
+              # nanoui 在 macOS 隐藏窗口也要初始化 Metal，纯 CPU 测试始终运行。
+              metal = ctypes.CDLL('/System/Library/Frameworks/Metal.framework/Metal')
+              metal.MTLCreateSystemDefaultDevice.restype = ctypes.c_void_p
+              if not metal.MTLCreateSystemDefaultDevice():
+                  print('::notice::无 Metal 设备，跳过应用截图')
+                  sys.exit(0)
+
+          with tempfile.TemporaryDirectory() as tmp:
+              path = Path(tmp) / 'kunaui.png'
+              subprocess.run([app, '--nanoui-hidden', f'--nanoui-snapshot={path}'],
+                             cwd=tmp, timeout=90, check=True)
+              with Image.open(path, formats=['PNG']) as image:
+                  if image.width < 800 or image.height < 500:
+                      raise ValueError(f'截图尺寸异常 {image.size}')
+                  if image.convert('RGB').getcolors(maxcolors=16) is not None:
+                      raise ValueError('截图缺少界面内容')
+                  print(f'截图通过 {image.size}')
+
+      - name: 打包桌面应用
+        if: &main-build github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: python build-support/package-desktop.py zig-out ${{ matrix.artifact }}
+
+      - &upload-desktop
+        name: 上传桌面应用
+        if: *main-build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/kunaui-download/
+          if-no-files-found: error
+          compression-level: ${{ runner.os == 'Windows' && '6' || '0' }}
+
+  linux-full-check:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: Linux full check
+            artifact: kunaui-linux-x64
+          - os: ubuntu-24.04-arm
+            name: Linux full check (arm64)
+            artifact: kunaui-linux-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: 安装 Linux 依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential pkg-config libcurl4-openssl-dev libsqlite3-dev \
+            libgtk-3-dev nodejs
+
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: '0.17.1'
+          use-cache: false
+          use-tool-cache: false
+
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: '3.12.10'
+
+      - name: 安装发布检查依赖
+        run: 'python -m pip install --disable-pip-version-check --only-binary=:all: Pillow==12.2.0'
+
+      - name: 检查源码和插件
+        run: python build-support/validate-release.py .
+
+      - name: 构建 Linux 应用
+        run: zig build -Doptimize=ReleaseSmall -Dcpu=baseline --prefix "$RUNNER_TEMP/kunaui-stage" --summary all
+
+      - name: 运行定向离屏测试
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: zig build test --system zig-pkg -Dportable=true -Dtest-filter=IL2CPP --summary all
+
+      - name: 检查安装文件
+        run: python build-support/validate-release.py . --prefix "$RUNNER_TEMP/kunaui-stage"
+
+      - name: 打包 Linux 应用
+        if: *main-build
+        run: python build-support/package-desktop.py "$RUNNER_TEMP/kunaui-stage" ${{ matrix.artifact }}
+
+      - *upload-desktop

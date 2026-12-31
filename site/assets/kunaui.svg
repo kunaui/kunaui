@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Kunaui</title>
+  <defs>
+    <linearGradient id="blue" x1="0.2" y1="0" x2="0.75" y2="1">
+      <stop stop-color="#5897ff"/>
+      <stop offset="1" stop-color="#4145db"/>
+    </linearGradient>
+  </defs>
+  <path d="M61 34V222M193 34L61 157M116 106L199 222" fill="none" stroke="url(#blue)" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

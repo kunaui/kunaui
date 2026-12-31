@@ -1,0 +1,48 @@
+{
+  "schema": "re-probe/1",
+  "kind": "cli",
+  "cmd": [
+    "{{KUNA}}",
+    "decompile-all",
+    "{{BIN}}",
+    "--max-fn-seconds",
+    "0",
+    "--jobs",
+    "2",
+    "--jobs-chunk",
+    "1"
+  ],
+  "cwd": "{{TMP}}",
+  "env": {
+    "SLEIGHHOME": "{{SPECS}}"
+  },
+  "stdin": null,
+  "timeout_s": 120,
+  "repeat": 1,
+  "target": {
+    "binary_rel": "decompiler/crates/kuna-analysis/tests/fixtures/itaniumrtti_x86_64.so",
+    "binary_sha256": "0b9737aee1bcf9bfa8be5b3b86f0e18da2248101be26ea79f50e0d8e34655839",
+    "binary_size": 14608,
+    "binary_source": "in-repo",
+    "in_repo_path": "decompiler/crates/kuna-analysis/tests/fixtures/itaniumrtti_x86_64.so",
+    "selector": null,
+    "selector_kind": "none"
+  },
+  "expect": {
+    "exit_code": {
+      "eq": 0
+    },
+    "stdout_matches": [
+      "// Function: ",
+      "struct_1 \\*"
+    ],
+    "stderr_matches": [
+      "\\[kuna --jobs\\] structsynth: \\d+ function\\(s\\) with synthesized structures named as --jobs 1 --option protoorder off names them: \\d+ renamed, \\d+ decompile\\(s\\) again"
+    ],
+    "stderr_absent": [
+      "structsynth is off",
+      "\\[kuna --jobs\\] note:"
+    ]
+  },
+  "notes": "A serial decompile-all of this fixture synthesizes two struct_N (itaniumrtti types its classes). Workers record every ledger lookup and their own answer, the parent replays the lookups in target order, and each function that synthesized is renamed or decompiled again with the serial names. The pool cannot take the callee-first order, so the line names the serial run it replays."
+}

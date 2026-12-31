@@ -1,0 +1,120 @@
+const std = @import("std");
+const ui = @import("nanoui").ui;
+const App = @import("app.zig").State;
+const support = @import("test_support.zig");
+const expect = std.testing.expect;
+const a = std.testing.allocator;
+const io = std.testing.io;
+const sample = @import("config").root ++ "/tests/fixtures/got-slot-noreturn/status_x86_64.so";
+
+fn remove(t: *ui.Tester) !void {
+    try expect(t.shortcut(.{ .key = 'p', .ctrl = true, .shift = true, .alt = true }));
+    t.settle(0.12);
+    try support.clickTop(t, "确认删除");
+}
+
+test "删除函数定义 · 标签历史与索引标记重排，离线删除最后一项，再次创建" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.cwd().copyFile(sample, tmp.dir, "app.so", io, .{});
+    const file = try tmp.dir.realPathFileAlloc(io, "app.so", a);
+    defer a.free(file);
+    const db = try std.mem.concat(a, u8, &.{ file, ".kdb" });
+    defer a.free(db);
+    var app = App.init(a, io);
+    defer app.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(a, .init(&app, App.view), .{ .width = 1200, .height = 780, .scale = 1 });
+    defer t.deinit();
+    const w = &app.workspace;
+    w.open(file);
+    try support.finish(&app, &t);
+    const n = w.functions().len;
+    const last = w.functions()[n - 1].address;
+    const first = w.functions()[0];
+    w.select(n - 1);
+    try support.finish(&app, &t);
+    try expect(t.shortcut(.{ .key = 't', .ctrl = true }));
+    w.select(0);
+    try support.finish(&app, &t);
+    const marks = try a.alloc(u8, n);
+    defer a.free(marks);
+    @memset(marks, 0);
+    marks[n - 1] = 1;
+    try w.groups.restore(a, .{ .groups = &.{.{ .name = "保留" }}, .members = marks }, n);
+    @memset(marks, '0');
+    marks[n - 1] = '2';
+    try w.colors.restore(a, .{ .marks = marks }, n);
+    try w.review.restore(a, .{ .marks = marks }, n);
+    w.filter();
+    w.bookmark();
+    w.openDialog(.remove_function);
+    t.key(.escape);
+    try expect(w.functions().len == n and w.dialog == null);
+    try remove(&t);
+    try expect(w.functions().len == n - 1 and w.current.symbol == null and w.current.address == first.address);
+    try expect(w.book.at(first.address).marked and w.page().?.instructions.len > 0);
+    try expect(w.tabs.location(w, 0).symbol == n - 2 and w.tabs.location(w, 0).address == last);
+    try expect(w.groups.members[n - 2] == 1 and w.colors.at(n - 2) == 2 and w.review.marks[n - 2] == '2');
+    w.save(db);
+    try support.finish(&app, &t);
+    w.open(db);
+    try support.finish(&app, &t);
+    try expect(w.functions().len == n - 1 and w.tabs.location(w, 0).address == last);
+    w.openDialog(.make_function);
+    var buf: [20]u8 = undefined;
+    w.input.set(try std.fmt.bufPrint(&buf, "0x{x}", .{first.address + first.size}));
+    t.settle(0.15);
+    try support.clickTop(&t, "加入函数列表");
+    try support.finish(&app, &t);
+    try expect(w.functions().len == n and w.symbol().?.manual and w.groups.members.len == n);
+    for (0..n) |_| {
+        w.select(0);
+        try support.finish(&app, &t);
+        try remove(&t);
+    }
+    try expect(w.functions().len == 0 and w.matches.items.len == 0);
+    w.save(db);
+    try support.finish(&app, &t);
+    try tmp.dir.deleteFile(io, "app.so");
+    w.open(db);
+    try support.finish(&app, &t);
+    try expect(w.offline and w.functions().len == 0 and w.page().?.instructions.len > 0);
+    w.openDialog(.tasks);
+    t.settle(0.15);
+    try expect(t.containsText("暂无函数"));
+}
+
+test "重新分析函数 · 刷新所有缓存与变量编辑，原文件失效保留结果" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.cwd().copyFile(sample, tmp.dir, "input.so", io, .{});
+    const file = try tmp.dir.realPathFileAlloc(io, "input.so", a);
+    defer a.free(file);
+    var app = App.init(a, io);
+    defer app.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(a, .init(&app, App.view), .{ .width = 1200, .height = 780, .scale = 1 });
+    defer t.deinit();
+    const w = &app.workspace;
+    w.open(file);
+    try support.finish(&app, &t);
+    w.openAt(0x1000, .pseudocode);
+    try support.finish(&app, &t);
+    w.recompile(&.{.{ .kind = .name, .target = "status", .value = "phase" }});
+    try support.finish(&app, &t);
+    const generation = w.page().?.generation;
+    try expect(t.shortcut(.{ .key = ui.Shortcut.f(5), .alt = true }));
+    t.settle(0.12);
+    try support.clickTop(&t, "开始分析");
+    try support.finish(&app, &t);
+    const updated = w.page().?;
+    try expect(w.dialog == null and updated.generation != generation and t.containsText("int phase;"));
+    try expect(w.symbol().?.original_size == null and updated.request.edits.len == 1);
+    try tmp.dir.deleteFile(io, "input.so");
+    w.openDialog(.reanalyze);
+    t.settle(0.15);
+    try support.clickTop(&t, "开始分析");
+    try support.waitForJobs(&app, &t);
+    try expect(w.dialog == .reanalyze and w.bounds.problem.text().len != 0 and w.page() == updated);
+}

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kunaui
+Comment=Explore disassembly and pseudocode
+Comment[zh_CN]=浏览反汇编与伪代码
+Exec=kunaui %f
+Icon=kunaui
+Terminal=false
+Categories=Development;Debugger;
+StartupWMClass=kunaui

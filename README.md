@@ -1,0 +1,333 @@
+# Kunaui
+
+**简体中文** · [English](README.en.md)
+
+[官网](https://kunaui.comi.ren/) · [GitHub 仓库](https://github.com/kunaui/kunaui) · [下载预编译版本](#下载预编译版本) · [从源码构建](#从源码构建) · [第一次分析](#第一次分析) · [常用快捷键](#常用快捷键) · [常见问题](#常见问题)
+
+Kunaui 是一款桌面二进制分析工具。打开 ELF、PE 或 Mach-O 文件，选中一条指令，就能对照它的伪代码、控制流和原始字节。你可以给函数改名、写注释，把分析进度保存成 `.kdb`，下次从原来的位置继续。
+
+反汇编、反编译和交叉引用分析都在本机完成。无需账号，也可以不配置 AI。
+
+![Kunaui 打开内置示例，左侧选中 near_leaf，右侧并排显示反汇编和伪代码，下方显示原始字节](site/assets/workspace.webp)
+
+## 安装
+
+### 下载预编译版本
+
+1. 登录 GitHub，打开 [Kunaui 的 Desktop 构建记录](https://github.com/kunaui/kunaui/actions?query=workflow%3ADesktop+branch%3Amain)。选择 `main` 分支上最近一次成功的可信构建。
+2. 在运行摘要底部的 **Artifacts** 中下载与你的系统和处理器匹配的 ZIP。使用预编译包无需安装 Zig 或 Rust。
+3. 解压 ZIP。Linux 和 macOS 还要解开其中的 `.tar.gz`，以保留执行权限。按下表启动，再试试[内置示例](#第一次分析)。
+
+| 系统 | Artifact 名称 | 解压后启动 |
+| --- | --- | --- |
+| Linux x86-64 | `kunaui-linux-x64` | `./bin/kunaui` |
+| Linux ARM64 | `kunaui-linux-arm64` | `./bin/kunaui` |
+| macOS Apple Silicon | `kunaui-macos-arm64` | `Kunaui.app` |
+| Windows x64 | `kunaui-windows-x64` | `bin\kunaui.exe` |
+
+Linux 包在 Ubuntu 24.04 上构建，需要兼容的系统库、GTK、libcurl 和 SQLite。macOS 包仅使用临时签名，未经 Developer ID 签名或公证，系统可能会阻止打开。Windows 需要 x64 Visual C++ 运行库。
+
+这些是持续集成构建。若尚无成功构建或下载已过期，可以选择其他成功记录或[从源码构建](#从源码构建)。
+
+### 从源码构建
+
+准备 **Zig 0.17.1**、**Rust 1.90 或更新版本**、Cargo 和 Git。首次构建需要联网下载依赖。仓库已包含 Kuna 引擎和处理器规格，无需单独安装 Kuna 或 `nui`。
+
+```sh
+git clone https://github.com/kunaui/kunaui.git
+cd kunaui
+```
+
+如果下载了源码压缩包，解压后进入包含 `build.zig` 的目录。按你的系统展开下面的步骤。
+
+<details open>
+<summary><strong>Linux</strong></summary>
+
+需要 C 工具链、`sh`、`find`、`pkg-config`、libcurl 和 SQLite 3.37 以上的开发包，以及 GTK 3 或 GTK 4。以 Ubuntu 为例，安装系统依赖后启动应用。
+
+```sh
+sudo apt update
+sudo apt install build-essential pkg-config libcurl4-openssl-dev libsqlite3-dev libgtk-3-dev fonts-noto-cjk
+zig build
+./zig-out/bin/kunaui
+```
+
+要添加到应用菜单，运行 `zig build --prefix "$HOME/.local"`。将 `~/.local/bin` 加入 `PATH` 后，也可以在终端用 `kunaui` 打开文件。
+
+</details>
+
+<details>
+<summary><strong>macOS 13 及以上</strong></summary>
+
+安装 Xcode Command Line Tools，构建时会使用系统 SDK 中的 curl 和 SQLite。
+
+```sh
+zig build
+open zig-out/Kunaui.app
+```
+
+本地构建的应用未经签名或公证。命令行入口为 `./zig-out/bin/kunaui`。
+
+</details>
+
+<details>
+<summary><strong>Windows</strong></summary>
+
+安装 Visual Studio C++ Build Tools、Windows SDK、MSVC 版 Rust 和 vcpkg。将 `VCPKG_ROOT` 指向 vcpkg 目录。以下命令适用于 x64，在 PowerShell 中执行。ARM64 设备请把两处 `x64` 改为 `arm64`。
+
+```powershell
+& "$env:VCPKG_ROOT\vcpkg.exe" install curl:x64-windows-static-md sqlite3:x64-windows-static-md
+zig build
+.\zig-out\bin\kunaui.exe
+```
+
+运行时需要对应架构的 Visual C++ 运行库。自定义依赖目录可通过 `-Dwindows-deps=绝对路径` 指向 vcpkg 已安装的三元组目录。
+
+</details>
+
+## 第一次分析
+
+先试试截图里的函数。你只需要回答两个问题，**它改了什么，又用什么判断返回值？**
+
+1. 在首页点「载入示例」。Kunaui 会打开自带的 `fields_x86_64.so` 并自动分析。要用自己的文件，直接拖进窗口或按 `Ctrl+O`。
+2. 按 `G`，输入 `near_leaf` 并回车。也可以在左侧函数列表中点它。
+3. 按 `F5` 查看伪代码，再按 `Ctrl+\` 打开联动分屏。点击反汇编里的 `ADD` 和 `CMP`，观察右侧高亮的表达式。
+4. 对照[示例的 C 源码](kuna/tests/fixtures/field-offset-pointers/fields.c#L8-L12)。`ADD` 把参数 `v` 加到 `window`，`CMP` 比较的却是另一个字段 `id` 和 `v`。伪代码里即使只显示偏移，也能从这两条指令区分读写位置。
+5. 选中 `CMP`，按 `;` 写下「比较 id 与 v」，再按 `Ctrl+Shift+S` 把项目另存为 `fields.kdb`。重新打开这个文件，就能继续查看标注。
+
+## 常用快捷键
+
+默认快捷键沿用 IDA 的操作习惯。按 `F1` 查看或修改绑定，按 `Ctrl+Shift+P` 输入命令名。输入框有焦点时，先按 `Esc` 回到代码区。
+
+| 想做什么 | 默认按键 |
+| --- | --- |
+| 跳到地址或函数名 | `G` |
+| 返回上一处、前进 | `Esc`、`Ctrl+Enter` |
+| 查看伪代码、切回反汇编 | `F5`、`Tab` |
+| 切换控制流图和反汇编 | `Space` |
+| 查看交叉引用、函数调用图 | `X`、`Ctrl+F12` |
+| 查找字符串、字节序列 | `Shift+F12`、`Alt+B` |
+| 查看当前位置的原始字节 | `H` |
+| 筛选函数或查找当前伪代码、全局搜索 | `Ctrl+F`、`Ctrl+Shift+F` |
+| 改名、修改类型或函数签名 | `N`、`Y` |
+| 写注释、添加或移除书签 | `;`、`Alt+M` |
+| 撤销、重做 | `Ctrl+Z`、`Ctrl+Shift+Z` |
+| 保存项目、另存为 | `Ctrl+S`、`Ctrl+Shift+S` |
+
+## 从线索到代码
+
+**只知道一段文本。** 按 `Shift+F12` 搜索错误消息或界面文字。选中字符串，从引用列表跳到使用它的指令，再按 `F5` 查看上下文。要找两个函数之间的路径，按 `Ctrl+Alt+P`。
+
+**想看清一个分支。** 在反汇编中按空格打开控制流图。拖动画布平移，按住 `Ctrl` 滚动缩放。按 `Alt+[` 和 `Alt+]` 在访问过的基本块之间切换。
+
+**想同时看几处代码。** 把标签拖到窗格边缘即可分屏。点击窗格标题上的同步组，选择需要一起跳转的视图。要在一边保留调用方、另一边查看被调函数，把其中一边设为「独立显示」。
+
+<details>
+<summary><strong>查变量、结构体和类</strong></summary>
+
+- 在伪代码中点选变量，按 `Ctrl+Shift+U` 查看使用位置。按 `Ctrl+Alt+V` 打开变量面板，按 `Ctrl+Alt+F` 查看栈帧。
+- 按 `Shift+F1` 编辑本地类型，按 `Shift+F6` 浏览已应用的结构体。在汇编里选中数值操作数，按 `Shift+T` 核对匹配的字段偏移。
+- 按 `Shift+F8` 查看 C++ 虚函数表、基类与派生类。打开方法后，可在「成员 → 布局」中核对已有的访问记录。带 `this?` 的结果仍需结合代码确认。
+- 分析 Mach-O 时，按 `Shift+F9` 浏览 Objective-C 类与方法。
+
+</details>
+
+<details>
+<summary><strong>分析 Unity IL2CPP 或比较两个版本</strong></summary>
+
+1. 打开 `GameAssembly.dll`、`libil2cpp.so` 或对应的 Mach-O 文件。按 `Ctrl+Alt+6` 选择**同一构建**的 `global-metadata.dat`。只有元数据时也能浏览和搜索类型。
+2. 搜索类型或方法名。按 `→` 进入方法列表，`Enter` 打开反汇编，`F5` 查看伪代码。多个方法共用一个入口时，点「共享 ×N」核对签名。
+3. 找不到原生地址时，按 `Ctrl+Alt+Shift+6` 查看诊断。缺失的注册信息、空槽或不匹配的模块可能导致方法无法跳转。`type#` 表示类型尚未解析。
+4. 按 `Ctrl+Alt+Shift+7` 选择第二份元数据。要比较方法实现，选择「联合比较」，为两个版本分别提供配套的原生文件，再打开「方法代码」。仅凭地址变化无法判断实现是否改变。
+
+支持元数据版本 16–31 和 39 中可识别的布局。旧版全局指针表暂不支持原生地址关联。离线项目可查看已关联的方法和所属类型的字段，完整类型列表和字符串仍需原元数据。导出的 C 头文件使用占位字段，实际偏移请查看「字段」或 JSON 导出。
+
+</details>
+
+<details>
+<summary><strong>调试进程或导出补丁</strong></summary>
+
+调试需要 Python 3 和 LLDB 的 Python 绑定。按 `Ctrl+Shift+D` 选择启动进程、附加 PID 或连接远程调试服务。`Shift+F2` 切换断点，`F9` 继续，`F12` 暂停，`F7` 单步进入，`F8` 单步越过，`Ctrl+F7` 步出。
+
+ARM64 汇编编辑需要 `llvm-mc`。选中指令后按 `Ctrl+Shift+E` 编辑，按 `Enter` 预览编码。「应用」会自动保存到当前数据库。要生成修改后的文件，按 `Ctrl+P` 打开「编辑 → 补丁写入二进制」，核对改动后指定新文件名。导出的副本可能需要重新签名。
+
+</details>
+
+## 保存和恢复项目
+
+**`Ctrl+S` 保存的是分析项目，原始二进制保持不变。** 首次保存通常在原文件旁生成同名数据库，例如 `app.exe.kdb`。以后会更新当前库。如果要保留一个可回到的版本，先按 `Ctrl+Shift+S` 另存为。
+
+- **换电脑或移动文件**时，带上 `.kdb` 和原文件。只带数据库也能浏览已经缓存的内容。遇到未缓存的函数或需要重新反编译时，按 `Ctrl+Shift+L` 重新关联原文件。
+- **意外退出**后，按 `Ctrl+Alt+R` 查看可用的恢复草稿。恢复后另存为新文件，确认内容再决定是否替换原库。
+- **分享分析结果**时，按 `Ctrl+Alt+E` 导出已缓存的伪代码。如果要分享整个 `.kdb`，先检查代码、路径、注释、编辑历史、AI 证据和未完成的排队问题。
+
+## 可选的 AI 助手
+
+按 `Ctrl+Shift+K` 打开对话，填写模型名和完整接口地址。支持 OpenAI Chat Completions 和 Responses。想先试一个小问题，可以选中几行反汇编，右键选「用选区提问」，再问「哪条指令决定了返回值？」。
+
+**发送前先确认服务地址和分享范围。** 默认会发送问题和最近最多四轮完整问答，其中可能包含之前发过的代码。附件、Agent 查询到的代码和工具结果也可能发给所选服务。只想在本地整理选区时，按 `Ctrl+Alt+Shift+E` 预览、复制或保存 Markdown 即可。
+
+Agent 默认关闭，开启后默认只读。可逐项检查、编辑或跳过建议。选择「允许本轮写入」后，Agent 可在授权范围内直接修改项目。已有数据库时，这会同时保存工作区里其他尚未保存的编辑。需要撤回时，在「修改记录」中选择「回滚这一轮」。
+
+<details>
+<summary><strong>手动连接模型或使用 Magpie</strong></summary>
+
+- **手动配置**时可在启动前设置 `KUNA_CHAT_URL`、`KUNA_CHAT_MODEL` 和 `KUNA_CHAT_API_KEY`。地址以 `/responses` 结尾时使用 Responses，其余使用 Chat Completions。远程服务要求 HTTPS，本机可用 `http://127.0.0.1:11434/v1/chat/completions`。只有界面地址与 `KUNA_CHAT_URL` 完全一致时才会发送环境变量中的密钥。
+- **使用 [Magpie](https://github.com/yetone/magpie/blob/main/docs/reference.md#agent-plugins)** 时，在仓库根目录执行 `sh plugins/install.sh`，Windows 用 PowerShell 执行 `./plugins/install.ps1`。在 Agents 页面为 Kunaui 选择模型，并保持网关运行。移动插件后需要重新注册。`magpie kunaui disconnect` 可恢复手动设置。
+
+不要分享 `~/.config/kunaui/magpie.json`，其中可能包含网关密钥。切换模型后需先清空已有对话。清空对话会保留已经应用的修改。
+
+</details>
+
+<details>
+<summary><strong>使用 Agent 分析多个函数</strong></summary>
+
+在函数列表中按住 `Ctrl` 或 `Shift` 多选，点「AI」确认范围。每轮最多选 8 个函数。也可以在调用路径窗口点「交给 AI」。按 `Ctrl+Alt+Shift+I` 打开证据面板，点击地址核对原代码。
+
+只读任务可以排队，最多等待 6 项。普通对话记录不写入 `.kdb`，但保存项目时会保留未完成任务的问题、函数范围和模型信息。重新打开后队列处于暂停状态，需要手动继续。
+
+</details>
+
+## 连接 MCP 客户端
+
+在 Linux 上打开项目，按 `Ctrl+Alt+Shift+M`，保留「只读与跳转」，点「开启服务」，再点「复制客户端配置」。将配置合并到你的 MCP 客户端。需要允许编辑时，建议选择「逐次确认」，在工作区底部核对每次修改。
+
+服务默认关闭，仅使用本机套接字。同一系统用户下的进程都能尝试连接，连接名不能当作密码。停止服务会断开客户端。「暂停跳转」只阻止导航，客户端仍可按授权读取或编辑。
+
+<details>
+<summary><strong>客户端配置、权限和选区分享</strong></summary>
+
+将 `command` 换成本机可执行文件的绝对路径。`main` 应与窗口中的连接名一致。
+
+```json
+{
+  "mcpServers": {
+    "kunaui": {
+      "command": "/absolute/path/to/kunaui",
+      "args": ["--mcp-connect", "main"]
+    }
+  }
+}
+```
+
+连接后，选中反汇编或伪代码，右键选择「向 AI 分享选区」。`get_shared_selection` 读取最近一次主动分享的快照。移动光标不会更新快照，清除分享或断开连接会移除快照。分享选区不会限制客户端原有的读取范围。
+
+要让客户端独立打开文件，将 `args` 换为 `["--mcp", "/absolute/path/to/project.kdb"]`。独立进程看不到窗口中未保存的改动。在文件名后可追加一个权限选项。
+
+| 窗口权限 | 独立进程选项 | 允许的操作 |
+| --- | --- | --- |
+| 只读与跳转 | 省略 | 查询、导航 |
+| 允许标注 | `--allow-edits` | 另可设置符号别名和地址注释 |
+| 源码编辑 | `--allow-source` | 包含标注权限，另可修改伪代码变量、原型和本地结构体字段 |
+
+</details>
+
+<details>
+<summary><strong>MCP 工具、参数与批量编辑示例</strong></summary>
+
+| 工具 | 用法 |
+|---|---|
+| `kunaui_status` | 查看当前地址、视图、函数名 `function_name`、伪代码行号 `selected_line`（从 1 开始）、缓存数量、离线状态和 `navigation_paused` |
+| `list_functions`、`list_strings`、`list_annotations` | 可传 `query`，按名称、字符串或标注内容筛选 |
+| `list_globals` | 按原名、别名或已声明类型筛选数据符号，可传 `query`、`offset`、`limit` |
+| `list_global_usages` | 传全局变量的 `address`，可选 `access` 精确筛选 `read`、`write`、`read_write`、`address` 或 `unknown`，再按函数地址、标记顺序分页。每项返回 `access`，`line` 和行内 `token` 从 1 开始，`text` 是原始行，无法确定映射时 `instruction` 为 `null` |
+| `set_global_type` | 需要源码编辑权限。传 `address` 和 `type`，例如 `{"address":"0x4000","type":"unsigned int"}`。传空字符串清除类型。支持 `batch_edit` 和 `undo_edit` |
+| `suggest_prototype` | 传被调函数入口 `address`，只读预览缓存调用点的类型证据。`position` 从 0 开始，返回值为 `null`。最多返回 32 行、每行 4 处证据。核对非空 `proposed` 后可用 `set_prototype` 提交 |
+| `get_disassembly`、`get_pseudocode`、`get_xrefs` | 可传 `address` 读取缓存，省略时使用当前页面地址 |
+| `navigate` | 指定 `address`，可选 `view` 为 `assembly`、`pseudocode`、`references`、`hex`、`graph` 或 `strings`。可用 `message` 向窗口说明此次跳转的目的，最多 64 个字符，不写入注释 |
+| `rename` | 允许标注时可用。指定函数入口或全局变量的 `address` 和新 `name`，空字符串恢复原名 |
+| `set_comment` | 允许标注时可用。指定 `address` 和 `comment`，默认替换，`append: true` 追加一行，空字符串清除注释 |
+| `list_variables` | 按 `address` 查询缓存函数的原型、修改次数、参数和局部变量，省略时用当前地址 |
+| `list_local_types`、`list_fields` | 前者用 `query` 筛选 C 声明，后者用 `owner` 指定本地结构体名或 typedef 名。偏移和大小按目标 ABI 估算，未知时为 `null` |
+| `rename_variable`、`set_variable_type` | 源码编辑。指定函数入口 `address`、原变量名 `variable`，以及新 `name` 或 C 类型 `type` |
+| `set_prototype` | 源码编辑。传函数入口 `address` 和含原函数名的 `prototype`，新原型替代此前的参数修改 |
+| `undo_source_edit` | 源码编辑。传函数入口 `address`，撤销该函数最后一次变量或原型修改 |
+| `rename_field` | 源码编辑。传 `owner`、原字段名 `field` 和新 `name`，重新验证所有缓存函数 |
+| `create_struct`、`update_struct` | 源码编辑。传 `name` 和 `fields` 创建结构体或替换全部字段。每个字段指定 `name`、`type`，数组另传正整数 `count` |
+| `batch_edit` | 一次提交 1–32 项编辑，权限与单独调用相同。整批成功才更新工作区 |
+| `undo_edit` | 传 `{}` 撤销最近一次 MCP 编辑。整批修改只占一个撤销步骤 |
+| `save_database` | 仅无窗口标注或源码编辑模式可用。传 `{}` 将已修改的工作区保存到固定目标 |
+
+地址使用 `"0x1000"` 这样的十六进制字符串。列表与查询支持从零开始的 `offset` 和每页 `limit`（默认 50，最大 100）。沿 `next_offset` 继续读取，直至返回 `null`。`truncated` 表示原始内容或单条结果有截断。
+
+例如，先用 `list_functions` 找到函数，再调用 `navigate` 并传入 `{"address":"0x1000","view":"pseudocode"}`。等待 `kunaui_status` 的 `busy` 变为 `false` 后调用 `get_pseudocode`。遇到 `NotCached` 时先打开相应视图。
+
+### 重命名与注释
+
+`kunaui_status` 返回 `allow_edits`、`allow_source` 和 `dirty`。在允许标注的会话中，以下各行分别是 MCP `tools/call` 的参数示例。
+
+```jsonl
+{"name":"rename","arguments":{"address":"0x1000","name":"read_status"}}
+{"name":"set_comment","arguments":{"address":"0x100c","comment":"保存状态码"}}
+{"name":"set_comment","arguments":{"address":"0x100c","comment":"对应返回值","append":true}}
+```
+
+名称最多 128 个 UTF-8 字节，不能含空白或与其他符号重名。注释最多 4096 个 UTF-8 字节，可标在函数入口、全局变量或已确认的指令地址。指令地址可从 `get_disassembly` 或伪代码映射取得。用 `list_annotations` 核对结果。编辑只更新工作区，不改原始二进制。
+
+- 连接 GUI 时，由窗口用户按 `Ctrl+S` 保存。更换权限需要先停止服务，再重新选择权限、启动并连接。
+- 无窗口时，在断开前调用 `save_database`。打开 `.kdb` 时更新该库，直接打开二进制时新建同路径加 `.kdb` 的文件。若旁边已有库，请直接打开该库。保存时若发现目标已从外部更改，会拒绝覆盖。未保存的修改会在无窗口进程退出时丢失。
+
+### 伪代码编辑
+
+以 `kuna/tests/fixtures/got-slot-noreturn/status_x86_64.so` 为例。先用 `navigate` 加载伪代码，等分析完成后查询变量。编辑时使用查询返回的函数入口地址和确切名称。
+
+```jsonl
+{"name":"navigate","arguments":{"address":"0x1000","view":"pseudocode"}}
+{"name":"list_variables","arguments":{"address":"0x1000"}}
+{"name":"rename_variable","arguments":{"address":"0x1000","variable":"status","name":"result"}}
+{"name":"set_variable_type","arguments":{"address":"0x1000","variable":"result","type":"unsigned int"}}
+{"name":"set_prototype","arguments":{"address":"0x1000","prototype":"unsigned int joined(int enabled)"}}
+{"name":"undo_source_edit","arguments":{"address":"0x1000"}}
+```
+
+每个函数最多保留 64 次修改。编辑需要原文件，Kuna 验证成功后才更新工作区。目标不明确、验证失败或导航取消任务时保留原结果。编辑不会主动切换窗口位置。成功后仍需按上面的保存方式写入数据库。
+
+### 批量编辑、结构体和撤销
+
+在「源码编辑」权限下打开 `kuna/tests/fixtures/field-offset-pointers/fields_x86_64.so`，先用 `navigate` 加载 `0x1000` 的伪代码。以下请求创建 `Pair`，设置参数类型并添加注释。
+
+```json
+{
+  "name": "batch_edit",
+  "arguments": {
+    "edits": [
+      {"name":"create_struct","arguments":{"name":"Pair","fields":[{"name":"x","type":"int"},{"name":"y","type":"int"}]}},
+      {"name":"set_variable_type","arguments":{"address":"0x1000","variable":"a0","type":"Pair *"}},
+      {"name":"set_comment","arguments":{"address":"0x1000","comment":"处理坐标"}}
+    ]
+  }
+}
+```
+
+- 「允许标注」可批量调用 `rename` 和 `set_comment`。「源码编辑」还支持 `create_struct`、`update_struct`、`rename_field`、`rename_variable`、`set_variable_type`、`set_prototype`。不允许嵌套批次、撤销、跳转或保存。一次请求需小于 64 KiB。
+- 按顺序填写各项。变量改名后使用新名称。同一函数的原型替换与参数修改请分批提交。类型库改动会重新验证所有缓存伪代码。只有标注的批次可离线执行。
+- `list_fields` 传 `{"owner":"Pair"}` 可查看字段顺序。`rename_field` 传 `{"owner":"Pair","field":"y","name":"height"}` 可精确改名。`update_struct` 使用完整字段列表，未列出的字段会被移除，原有 typedef 外层声明会保留。每个结构体支持 1–128 个简单字段，数组如 `{"name":"data","type":"char","count":8}`。
+- `kunaui_status.undo_depth` 显示可撤销次数，最多保留 16 步。`undo_edit` 可撤销单次编辑或整批操作，目标与提交后的内容冲突时返回 `EditConflict`。撤销后仍需保存。历史随当前窗口服务或独立进程结束而清空，不写入 `.kdb`。
+- 服务开启后，工作区底部的「AI 动态」显示最新操作。点击展开最近 64 次调用，查看返回条数、编辑摘要或失败原因。点击带有紫色地址的记录可回到对应位置，不会重新执行编辑。紫色竖线标记最近定位的指令或有映射的伪代码行，调试标记优先。
+- 点击编辑记录旁的「明细」核对修改前后的值，或展开「AI 动态」点「查看变更」浏览最近 16 批尚未撤销的修改。同一地址的多次注释写入合并展示。点击变更行定位到代码或打开本地类型，点「复制差异」复制整批内容。核对期间收到新编辑时，点「最新」切换到新批次。
+- 「暂停跳转」会拒绝客户端的 `navigate` 请求，读取和编辑仍按原权限执行。需要停止访问时，在状态栏点击 MCP 并停止服务。「撤销上次编辑」仅撤销最近一笔 MCP 事务，整批一起撤销。若本地内容有冲突，保留本地修改。
+- 「MCP 服务 → 操作记录」可筛选失败项。记录及其摘要仅在本次服务中保留，清空记录不会撤销修改，也不会清空撤销历史。
+
+</details>
+
+## 常见问题
+
+**打开大文件后，怎么知道分析有没有卡住？**
+
+按 `Ctrl+Shift+A` 打开任务中心，查看当前阶段、耗时和失败原因。这里可以重试失败任务，也可以调整函数页缓存预算。预算只限制可重新读取的函数页，进程总内存还包括索引、打开的视图和未保存的修改。
+
+**为什么两边的代码没有一起滚动？**
+
+先检查两个窗格是否在同一同步组，再用 `Ctrl+Alt+S` 确认全局同步已开启。部分伪代码行对应多条指令，按 `[` 或 `]` 可以切换对应的地址。
+
+**怎么调整代码字体或快捷键？**
+
+按 `Ctrl+,` 打开选项，在「字体」里分别调整反汇编和伪代码，在「快捷键」里搜索命令并重新绑定。Linux 下中文显示为方框时，请安装中文字体。
+
+**遇到问题怎么反馈？**
+
+请在 [GitHub Issues](https://github.com/kunaui/kunaui/issues) 写明系统、CPU 架构、文件格式、操作步骤和预期结果。能用内置示例复现时，附上函数名或地址即可。提交前请遮盖截图和日志里的私有路径、代码及密钥。
+
+## 许可
+
+Kunaui 使用 [AGPL 3.0](LICENSE.txt)，桌面界面基于 [nanoui](https://github.com/justrach/nanoui)。内置的 [Kuna](kuna/) 基于[上游版本 77ffa37c](https://github.com/Noelo-Lab/kuna/tree/77ffa37c361197323dd945f7f3e71496d259beaa)，包含为 Kunaui 修改的静态库入口、文件结构、类信息、调用图和字符串索引。分发含引擎的二进制时，请随附 [Kuna 的 Apache 2.0 许可证](kuna/LICENSE) 和[第三方声明](kuna/NOTICE)。

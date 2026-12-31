@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b10">
+  <title data-i18n="privacyTitle">网站隐私说明 · Kunaui</title>
+  <meta name="description" data-i18n="privacyDescription" content="了解 Kunaui 网站如何处理语言偏好、剪贴板访问、托管请求和外部链接。">
+  <link rel="canonical" href="privacy.html">
+  <link rel="icon" href="assets/kunaui.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=3">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+  <header class="site-header" data-header>
+    <a class="brand" href="index.html" data-label="home" aria-label="Kunaui 首页">
+      <img src="assets/kunaui.svg" alt="" width="28" height="28"><span>Kunaui</span>
+    </a>
+    <div class="header-actions">
+      <button class="language-toggle" type="button" data-language-toggle data-label="switchLanguage" aria-label="切换到英文">EN</button>
+      <a class="button button-small" href="index.html" data-i18n="back">回到首页</a>
+    </div>
+  </header>
+  <main class="faq section-shell" id="main">
+    <div class="faq-heading">
+      <h1 data-i18n="privacyHeading">网站隐私说明</h1>
+      <p data-i18n="privacyIntro">本说明适用于 Kunaui 网站。桌面应用的 AI 对话如何处理数据，请参阅常见问题。</p>
+      <a class="text-link" href="index.html#faq" data-i18n="appFaq">桌面应用常见问题 <svg aria-hidden="true" viewBox="0 0 256 256"><path d="M221.66 133.66l-72 72a8 8 0 0 1-11.32-11.32L196.69 136H40a8 8 0 0 1 0-16h156.69l-58.35-58.34a8 8 0 0 1 11.32-11.32l72 72a8 8 0 0 1 0 11.32Z"/></svg></a>
+    </div>
+    <div class="faq-list">
+      <details open>
+        <summary data-i18n="languageQuestion">网站如何记住我的语言选择？<span aria-hidden="true">+</span></summary>
+        <p data-i18n="languageAnswer">网站默认使用浏览器语言。手动切换语言时，如果浏览器允许，网站会将选择保存在本地存储的 kunaui-language 项中。清除网站数据即可移除该设置。</p>
+      </details>
+      <details open>
+        <summary data-i18n="clipboardQuestion">网站何时使用剪贴板？<span aria-hidden="true">+</span></summary>
+        <p data-i18n="clipboardAnswer">点击「复制」时，网页会请求浏览器将显示的命令写入剪贴板。网页不会读取剪贴板内容。</p>
+      </details>
+      <details open>
+        <summary data-i18n="hostingQuestion">网页请求会发送到哪里？<span aria-hidden="true">+</span></summary>
+        <p data-i18n="hostingAnswer">浏览器会向网站托管服务请求页面、字体、脚本和图片。托管服务会收到 IP 地址等请求信息。点击外部链接时，浏览器会向目标网站发送请求。</p>
+      </details>
+    </div>
+  </main>
+  <script src="script.js?v=3"></script>
+</body>
+</html>

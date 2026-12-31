@@ -1,0 +1,128 @@
+const std = @import("std");
+const ui = @import("nanoui").ui;
+const State = @import("app.zig").State;
+const finish = @import("test_support.zig").finish;
+const expect = std.testing.expect;
+const equal = std.testing.expectEqualStrings;
+const a = std.testing.allocator;
+const io = std.testing.io;
+const sample = @import("config").root ++ "/tests/fixtures/got-slot-noreturn/status_x86_64.so";
+
+fn launch(t: *ui.Tester) !void {
+    try expect(t.shortcut(.{ .ctrl = true, .alt = true, .key = 'i' }));
+    t.settle(0.12);
+    try expect(t.hasText("项目概览"));
+}
+
+const click = @import("test_support.zig").clickTop;
+
+test "项目概览 · 全库统计忽略筛选和非入口引用，管理进度与书签后刷新" {
+    var state = State.init(a, io);
+    defer state.deinit();
+    const w = &state.workspace;
+    var t: ui.Tester = undefined;
+    try t.init(a, .init(&state, State.view), .{ .width = 1200, .height = 780, .scale = 1 });
+    defer t.deinit();
+    w.open(sample);
+    try finish(&state, &t);
+    try expect(w.jump("joined"));
+    try finish(&state, &t);
+    t.typeText("n");
+    t.settle(0.12);
+    t.typeText("inspect_join");
+    t.key(.enter);
+    t.settle(0.12);
+    t.typeText(";");
+    t.settle(0.12);
+    t.typeText("check flags");
+    t.key(.enter);
+    t.settle(0.12);
+    w.bookmark();
+    try launch(&t);
+    try expect(t.hasText("原文件已关联") and t.hasText("修改未保存"));
+    try expect(t.hasText("别名 1") and t.hasText("注释 1") and t.hasText("书签 1"));
+    try expect(t.hasText("共 1 个标注地址"));
+    try click(&t, "BLAKE3");
+    const digest = std.fmt.bytesToHex(w.inventory.?.digest.?, .lower);
+    try equal(&digest, t.clipboard.items);
+    try click(&t, "管理进度");
+    try click(&t, "设为已审阅");
+    try click(&t, "应用进度");
+    try expect(w.dialog == null);
+    w.query.set("wide_zero");
+    w.filter();
+    try expect(w.matches.items.len < w.functions().len);
+    try launch(&t);
+    try expect(t.hasText("已审阅 1") and w.overview.review.get(.unreviewed) == w.functions().len - 1);
+    const refs = w.overview.coverage[3];
+    const cached = w.overview.pages;
+    try click(&t, "管理书签");
+    try expect(w.dialog == .bookmarks and t.hasText("inspect_join"));
+    t.key(.escape);
+    w.openAt(0x100c, .references);
+    w.openDialog(.overview);
+    try finish(&state, &t);
+    try expect(w.dialog == .overview and w.overview.pages == cached + 1);
+    try expect(w.overview.coverage[3] == refs and w.page().?.request.address == 0x100c);
+    try click(&t, "管理任务");
+    try expect(w.dialog == .tasks and t.hasText("入口函数"));
+}
+
+test "项目概览 · 窄屏建库、离线查看缓存、重连与保存新路径" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.cwd().copyFile(sample, tmp.dir, "source.so", io, .{});
+    const input = try tmp.dir.realPathFileAlloc(io, "source.so", a);
+    defer a.free(input);
+    const path = try std.mem.concat(a, u8, &.{ input, ".kdb" });
+    defer a.free(path);
+    var state = State.init(a, io);
+    defer state.deinit();
+    const w = &state.workspace;
+    var t: ui.Tester = undefined;
+    try t.init(a, .init(&state, State.view), .{ .width = 390, .height = 680, .scale = 1 });
+    defer t.deinit();
+    w.open(input);
+    try finish(&state, &t);
+    // 保存一份缺少调用索引的真实数据库。
+    const calls = w.pages.fetchRemove(.{ .kind = .calls, .address = 0 }).?;
+    calls.value.destroy();
+    try launch(&t);
+    try expect(t.hasText("尚未保存数据库") and t.hasText("尚未建库"));
+    try click(&t, "保存数据库");
+    try finish(&state, &t);
+    try expect(w.saved and w.dialog == null);
+    try equal(path, w.database_path.text());
+    try tmp.dir.rename("source.so", tmp.dir, "moved.so", io);
+    const moved = try tmp.dir.realPathFileAlloc(io, "moved.so", a);
+    defer a.free(moved);
+    w.open(path);
+    try finish(&state, &t);
+    try launch(&t);
+    try expect(t.hasText("离线缓存") and t.hasText("已保存"));
+    try expect(t.hasText("未缓存"));
+    try click(&t, "调用点");
+    try expect(w.dialog == .overview and w.loading == null and w.error_message.text().len == 0);
+    try click(&t, "数据库");
+    try equal(path, t.clipboard.items);
+    const object = w.cached(.object).?;
+    try click(&t, "文件节区");
+    try expect(w.dialog == null and w.current.kind == .object and w.explorer.group == .sections);
+    try expect(w.page() == object and w.loading == null and w.offline);
+    try launch(&t);
+    try click(&t, "重新关联");
+    try expect(w.dialog == .relink);
+    w.input.set(moved);
+    try click(&t, "校验并关联");
+    try finish(&state, &t);
+    t.resize(1200, 780);
+    try launch(&t);
+    try expect(t.hasText("修改未保存") and t.hasText("原文件已关联"));
+    try click(&t, "保存数据库");
+    try finish(&state, &t);
+    try expect(w.saved and w.dialog == null);
+    w.open(path);
+    try finish(&state, &t);
+    try equal(moved, w.inventory.?.request.path);
+    try expect(!w.offline);
+}

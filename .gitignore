@@ -1,0 +1,11 @@
+zig-out/
+.zig-cache/
+zig-pkg/
+.env
+.env.*
+magpie.json
+*.kdb
+*.kdb.bak
+.release-stage/
+.release-source.tar
+.playwright-cli/
