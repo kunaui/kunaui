@@ -181,7 +181,7 @@ fn windowsLibraries(b: *std.Build, arch: std.Target.Cpu.Arch) ?WindowsLibraries 
     for ([_][]const u8{ "include/curl/curl.h", "lib/libcurl.lib", "lib/sqlite3.lib" }) |file|
         dir.access(b.graph.io, file, .{}) catch return null;
     const root: std.Build.LazyPath = .{ .cwd_relative = path };
-    for ([_][]const u8{ "lib/libzs.lib", "lib/zlib.lib", "lib/zlibstatic.lib" }) |file| {
+    for ([_][]const u8{ "lib/zs.lib", "lib/libzs.lib", "lib/zlib.lib", "lib/zlibstatic.lib" }) |file| {
         dir.access(b.graph.io, file, .{}) catch continue;
         return .{ .root = root, .zlib = root.path(b, file) };
     }
