@@ -321,7 +321,7 @@ test "IL2CPP 窄屏按映像查看类型，搜索并定位第 256 条之后的�
     t.settle(0.12);
     t.typeText(path);
     t.key(.enter);
-    t.settle(0.2);
+    try finishReport(&state, &t);
     try expect(t.hasText("Player") and t.hasText("method"));
     t.resize(390, 680);
     t.settle(0.2);
@@ -409,7 +409,7 @@ test "IL2CPP 离线索引往返，未缓存目标不关窗，快捷键打开准�
     t.settle(0.2);
     t.typeText(path);
     t.key(.enter);
-    t.settle(0.2);
+    try finishReport(&state, &t);
     try expect(t.hasText("已关联 1") and t.hasText("0x1010"));
     try click(&t, "method");
     t.key(.enter);
@@ -453,9 +453,10 @@ test "IL2CPP 首次索引保留已载入元数据和搜索，切换项目时清�
     t.settle(0.2);
     t.typeText(path);
     t.key(.enter);
-    t.settle(0.2);
+    try finishReport(&state, &t);
     t.typeText("Play");
     t.settle(0.2);
+    try equal("Play", w.il2cpp.query.text());
     try expect(t.hasText("导出 JSON") and t.hasText("Namespace.Player"));
     try @import("test_support.zig").clickTop(&t, "诊断");
     w.openConfirmed(file);
@@ -550,7 +551,7 @@ test "IL2CPP 自动符号贯穿代码、别名、共享入口和离线库" {
     t.settle(0.2);
     t.typeText(path);
     t.key(.enter);
-    t.settle(0.3);
+    try finishReport(&state, &t);
     try expect(w.book.dirty and w.book.rows.items.len == 0);
     try equal(name, w.book.name(w.functions()[0]));
     try support.clickTop(&t, "符号");

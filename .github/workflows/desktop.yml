@@ -19,52 +19,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  desktop:
+  windows:
     name: ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-            app: zig-out/Kunaui.app/Contents/MacOS/kunaui
-            artifact: kunaui-macos-universal
-            zig_args: -Dtarget=aarch64-macos.13.0
           - os: windows-2025
             target: x86_64-pc-windows-msvc
-            app: zig-out/bin/kunaui.exe
             artifact: kunaui-windows-x64
             triplet: x64-windows-static-md
-            zig_args: ''
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
-            app: zig-out/bin/kunaui.exe
             artifact: kunaui-windows-arm64
             triplet: arm64-windows-static-md
-            zig_args: ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       RUSTUP_TOOLCHAIN: 1.90.0-${{ matrix.target }}
+      APP: zig-out/bin/kunaui.exe
+      ARTIFACT: ${{ matrix.artifact }}
+      ZIG_ARGS: ''
+      PYTHONIOENCODING: utf-8
       VCPKG_DISABLE_METRICS: '1'
       VCPKG_BINARY_SOURCES: clear
 
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - &setup-zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: '0.17.1'
           use-cache: false
           use-tool-cache: false
 
-      - name: 安装 Rust
+      - &setup-rust
+        name: 安装 Rust
         run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
 
       - name: 获取 vcpkg
-        if: runner.os == 'Windows'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: microsoft/vcpkg
@@ -73,7 +70,6 @@ jobs:
           persist-credentials: false
 
       - name: 安装 Windows 静态库
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $env:VCPKG_ROOT = Join-Path $env:GITHUB_WORKSPACE 'vcpkg'
@@ -82,27 +78,25 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\vcpkg\vcpkg.exe install curl sqlite3 --triplet ${{ matrix.triplet }}
 
-      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+      - &setup-python
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
         with:
           python-version: '3.12.10'
 
-      - name: 安装截图检查工具
+      - &setup-pillow
+        name: 安装截图检查工具
         run: 'python -m pip install --disable-pip-version-check --only-binary=:all: Pillow==12.2.0'
 
-      - name: 安装 Intel Mac 目标
-        if: runner.os == 'macOS'
-        run: |
-          rustup target add x86_64-apple-darwin
-          echo 'MACOSX_DEPLOYMENT_TARGET=13.0' >> "$GITHUB_ENV"
+      - &build-desktop
+        name: 构建桌面应用
+        run: zig build -Doptimize=ReleaseSmall -Dcpu=baseline ${{ env.ZIG_ARGS }} --summary all
 
-      - name: 构建桌面应用
-        run: zig build -Doptimize=ReleaseSmall -Dcpu=baseline ${{ matrix.zig_args }} --summary all
-
-      - name: 离屏测试 IL2CPP、分屏行标记、调试、MCP 和任务中心
+      - &test-desktop
+        name: 离屏测试 IL2CPP、分屏行标记、调试、MCP 和任务中心
         env:
           CARGO_NET_OFFLINE: 'true'
         run: >-
-          zig build test --system zig-pkg -Doptimize=ReleaseSmall -Dcpu=baseline ${{ matrix.zig_args }}
+          zig build test --system zig-pkg -Doptimize=ReleaseSmall -Dcpu=baseline ${{ env.ZIG_ARGS }}
           -Dportable=true -Dtest-filter=IL2CPP -Dtest-filter=linked_tests
           -Dtest-filter=debug_tests -Dtest-filter=debug_workflow_tests -Dtest-filter=debug_windows
           -Dtest-filter=mcp_tests -Dtest-filter=mcp_relay_tests -Dtest-filter=mcp_windows_tests -Dtest-filter=mcp_macos
@@ -110,20 +104,9 @@ jobs:
           -Dtest-filter=mcp_selection_tests -Dtest-filter=mcp_approval_ui_tests
           -Dtest-filter=task_center_tests -Dtest-filter=task_memory --summary all
 
-      - name: 构建 Intel 版本并合并 macOS 通用二进制
-        if: runner.os == 'macOS'
-        env:
-          APP: ${{ matrix.app }}
-        run: |
-          zig build --system zig-pkg -Doptimize=ReleaseSmall -Dcpu=baseline -Dtarget=x86_64-macos.13.0 --prefix "$RUNNER_TEMP/intel" --summary all
-          lipo -create "$APP" "$RUNNER_TEMP/intel/bin/kunaui" -output "$RUNNER_TEMP/kunaui-universal"
-          mv "$RUNNER_TEMP/kunaui-universal" "$APP"
-          lipo "$APP" -verify_arch x86_64 arm64
-
-      - name: 检查安装包和离屏截图
+      - &check-desktop
+        name: 检查安装包和离屏截图
         shell: python
-        env:
-          APP: ${{ matrix.app }}
         run: |
           import ctypes
           import os
@@ -154,19 +137,50 @@ jobs:
                       raise ValueError('截图缺少界面内容')
                   print(f'截图通过 {image.size}')
 
-      - name: 打包桌面应用
+      - &package-desktop
+        name: 打包桌面应用
         if: &package-build inputs.release || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
-        run: python build-support/package-desktop.py zig-out ${{ matrix.artifact }}
+        run: python build-support/package-desktop.py zig-out ${{ env.ARTIFACT }}
 
       - &upload-desktop
         name: 上传桌面应用
         if: *package-build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact }}
+          name: ${{ env.ARTIFACT }}
           path: ${{ runner.temp }}/kunaui-download/
           if-no-files-found: error
           compression-level: ${{ runner.os == 'Windows' && '6' || '0' }}
+
+  macos:
+    name: macOS Universal 2
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: 1.90.0-x86_64-apple-darwin
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      APP: zig-out/Kunaui.app/Contents/MacOS/kunaui
+      ARTIFACT: kunaui-macos-universal
+      ZIG_ARGS: -Dtarget=x86_64-macos.13.0
+    steps:
+      - *checkout
+      - *setup-zig
+      - *setup-rust
+      - *setup-python
+      - *setup-pillow
+      - name: 安装 Apple Silicon 目标
+        run: rustup target add aarch64-apple-darwin
+      - *build-desktop
+      - *test-desktop
+      - name: 构建 Apple Silicon 版本并合并 macOS 通用二进制
+        run: |
+          zig build --system zig-pkg -Doptimize=ReleaseSmall -Dcpu=baseline -Dtarget=aarch64-macos.13.0 --prefix "$RUNNER_TEMP/arm64" --summary all
+          lipo -create "$APP" "$RUNNER_TEMP/arm64/bin/kunaui" -output "$RUNNER_TEMP/kunaui-universal"
+          mv "$RUNNER_TEMP/kunaui-universal" "$APP"
+          lipo "$APP" -verify_arch x86_64 arm64
+      - *check-desktop
+      - *package-desktop
+      - *upload-desktop
 
   linux-full-check:
     name: ${{ matrix.name }}
@@ -182,10 +196,10 @@ jobs:
             artifact: kunaui-linux-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      ARTIFACT: ${{ matrix.artifact }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: 安装 Linux 依赖
         run: |
@@ -194,15 +208,8 @@ jobs:
             build-essential pkg-config libcurl4-openssl-dev libsqlite3-dev \
             libgtk-3-dev nodejs
 
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with:
-          version: '0.17.1'
-          use-cache: false
-          use-tool-cache: false
-
-      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
-        with:
-          python-version: '3.12.10'
+      - *setup-zig
+      - *setup-python
 
       - name: 安装发布检查依赖
         run: 'python -m pip install --disable-pip-version-check --only-binary=:all: Pillow==12.2.0'
@@ -230,6 +237,6 @@ jobs:
 
       - name: 打包 Linux 应用
         if: *package-build
-        run: python build-support/package-desktop.py "$RUNNER_TEMP/kunaui-stage" ${{ matrix.artifact }}
+        run: python build-support/package-desktop.py "$RUNNER_TEMP/kunaui-stage" ${{ env.ARTIFACT }}
 
       - *upload-desktop
