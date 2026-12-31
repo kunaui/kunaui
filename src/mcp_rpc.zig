@@ -160,8 +160,9 @@ pub const Session = struct {
     }
 
     pub fn request(s: *Session, a: A, w: *W, bytes: []const u8) Reply {
-        // 确认期间可能收到取消通知，输入缓冲会移动。
-        const req = std.json.parseFromSliceLeaky(Value, a, bytes, .{ .allocate = if (!s.headless and w.mcp.require_review) .alloc_always else .alloc_if_needed }) catch return failure(a, .null, -32700, "Parse error");
+        // 等待确认或后台验证期间仍会接收取消通知，输入缓冲可能移动。
+        const retain = !s.headless and (w.mcp.require_review or s.allow_source);
+        const req = std.json.parseFromSliceLeaky(Value, a, bytes, .{ .allocate = if (retain) .alloc_always else .alloc_if_needed }) catch return failure(a, .null, -32700, "Parse error");
         if (req != .object or !eql(u8, text(req, "jsonrpc") orelse "", "2.0")) return failure(a, .null, -32600, "Invalid Request");
         const method = text(req, "method") orelse return failure(a, .null, -32600, "Missing method");
         const id = req.object.get("id") orelse {

@@ -82,8 +82,9 @@ pub fn build(b: *std.Build) !void {
         return;
     }
 
-    if (os != host.os.tag or target.result.cpu.arch != host.cpu.arch)
-        return unavailable(b, "Build Kunaui on the target OS and architecture with a native Rust toolchain.");
+    const mac_slice = os == .macos and (target.result.cpu.arch == .aarch64 or target.result.cpu.arch == .x86_64);
+    if (os != host.os.tag or (!mac_slice and target.result.cpu.arch != host.cpu.arch))
+        return unavailable(b, "Build Kunaui on the target OS. Only macOS supports building for another CPU architecture.");
     if (os == .windows and target.result.abi != .msvc)
         return unavailable(b, "Windows requires the MSVC ABI. Use zig build without -Dtarget or select windows-msvc.");
     const windows = if (os == .windows) windowsLibraries(b, target.result.cpu.arch) orelse
@@ -191,15 +192,23 @@ fn macSdk(b: *std.Build, target: *const std.Target) ?std.Build.LazyPath {
     return .{ .cwd_relative = darwin.getSdk(b.allocator, b.graph.io, target) orelse return null };
 }
 
-fn linkEngine(b: *std.Build, exe: *std.Build.Step.Compile, dir: std.Build.LazyPath) void {
-    const target = exe.rootModuleTarget();
-    const os = target.os.tag;
-    const triple = switch (os) {
+fn rustTriple(target: *const std.Target) ?[]const u8 {
+    return switch (target.os.tag) {
         .windows => if (target.cpu.arch == .aarch64) "aarch64-pc-windows-msvc" else "x86_64-pc-windows-msvc",
         .macos => if (target.cpu.arch == .aarch64) "aarch64-apple-darwin" else "x86_64-apple-darwin",
         else => null,
     };
-    const release = if (triple) |name| b.pathJoin(&.{ "target", name, "release" }) else "target/release";
+}
+
+fn cargoRelease(b: *std.Build, command: *std.Build.Step.Run, target: *const std.Target) []const u8 {
+    const triple = rustTriple(target) orelse return "target/release";
+    command.addArgs(&.{ "--target", triple });
+    return b.pathJoin(&.{ "target", triple, "release" });
+}
+
+fn linkEngine(b: *std.Build, exe: *std.Build.Step.Compile, dir: std.Build.LazyPath) void {
+    const target = exe.rootModuleTarget();
+    const os = target.os.tag;
     const cargo = b.findProgramLazy(.{ .names = &.{"cargo"} });
     const compiler = b.addRunFile(cargo);
     const engine = b.addRunFile(cargo);
@@ -208,8 +217,10 @@ fn linkEngine(b: *std.Build, exe: *std.Build.Step.Compile, dir: std.Build.LazyPa
         command.addArgs(&.{ "build", "--release", "--locked" });
         command.setEnvironmentVariable("CARGO_PROFILE_RELEASE_LTO", "false");
         command.setEnvironmentVariable("CARGO_TARGET_DIR", "target");
-        if (triple) |name| command.addArgs(&.{ "--target", name });
     }
+    // slacomp 在构建机上运行，只有静态库跟随应用的目标架构。
+    const host_release = cargoRelease(b, compiler, &b.graph.host.result);
+    const release = cargoRelease(b, engine, &target);
     compiler.addArgs(&.{ "-p", "kuna-slacomp", "--bin", "slacomp" });
     engine.addArgs(&.{ "-p", "kuna-cli", "--lib", "--features", "embed-specs" });
 
@@ -223,10 +234,12 @@ fn linkEngine(b: *std.Build, exe: *std.Build.Step.Compile, dir: std.Build.LazyPa
         }),
     }));
     specs.setCwd(dir);
-    specs.addArg(b.pathJoin(&.{ release, if (os == .windows) "slacomp.exe" else "slacomp" }));
+    specs.addArg(b.pathJoin(&.{ host_release, if (os == .windows) "slacomp.exe" else "slacomp" }));
     specs.step.dependOn(&compiler.step);
     engine.step.dependOn(&specs.step);
     exe.step.dependOn(&engine.step);
+    // MSVC 下 kuna_worker.lib 已包含 Rust compiler_builtins，重复链接 Zig compiler_rt 会产生同名 COFF 符号。
+    if (os == .windows) exe.bundle_compiler_rt = false;
     const archive = if (os == .windows) "kuna_worker.lib" else "libkuna_worker.a";
     exe.root_module.addObjectFile(dir.path(b, b.pathJoin(&.{ release, archive })));
     switch (os) {

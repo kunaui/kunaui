@@ -14,7 +14,7 @@ Kunaui 是一款桌面二进制分析工具。打开 ELF、PE 或 Mach-O 文件�
 
 ### 下载预编译版本
 
-1. 登录 GitHub，打开 [Kunaui 的 Desktop 构建记录](https://github.com/kunaui/kunaui/actions?query=workflow%3ADesktop+branch%3Amain)。选择 `main` 分支上最近一次成功的可信构建。
+1. 登录 GitHub。下载指定版本时，在 [Release validation](https://github.com/kunaui/kunaui/actions/workflows/release-validation.yml) 中选择对应 `v*` 标签下成功的构建。下载最新开发版时，选择 [Desktop](https://github.com/kunaui/kunaui/actions?query=workflow%3ADesktop+branch%3Amain) 中 `main` 分支上最近一次成功的可信构建。
 2. 在运行摘要底部的 **Artifacts** 中下载与你的系统和处理器匹配的 ZIP。使用预编译包无需安装 Zig 或 Rust。
 3. 解压 ZIP。Linux 和 macOS 还要解开其中的 `.tar.gz`，以保留执行权限。按下表启动，再试试[内置示例](#第一次分析)。
 
@@ -22,10 +22,11 @@ Kunaui 是一款桌面二进制分析工具。打开 ELF、PE 或 Mach-O 文件�
 | --- | --- | --- |
 | Linux x86-64 | `kunaui-linux-x64` | `./bin/kunaui` |
 | Linux ARM64 | `kunaui-linux-arm64` | `./bin/kunaui` |
-| macOS Apple Silicon | `kunaui-macos-arm64` | `Kunaui.app` |
+| macOS Intel 和 Apple Silicon | `kunaui-macos-universal` | `Kunaui.app` |
 | Windows x64 | `kunaui-windows-x64` | `bin\kunaui.exe` |
+| Windows ARM64 | `kunaui-windows-arm64` | `bin\kunaui.exe` |
 
-Linux 包在 Ubuntu 24.04 上构建，需要兼容的系统库、GTK、libcurl 和 SQLite。macOS 包仅使用临时签名，未经 Developer ID 签名或公证，系统可能会阻止打开。Windows 需要 x64 Visual C++ 运行库。
+Linux 包在 Ubuntu 24.04 上构建，需要兼容的系统库、GTK、libcurl 和 SQLite。macOS 通用包支持 macOS 13 及以上版本，仅使用临时签名，未经 Developer ID 签名或公证，系统可能会阻止打开。Windows 需要与所选包架构一致的 Visual C++ 运行库。
 
 这些是持续集成构建。若尚无成功构建或下载已过期，可以选择其他成功记录或[从源码构建](#从源码构建)。
 
@@ -33,13 +34,11 @@ Linux 包在 Ubuntu 24.04 上构建，需要兼容的系统库、GTK、libcurl �
 
 | 功能 | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| LLDB 调试 | 支持 | 支持 | 不支持 |
-| MCP 连接已打开的窗口（`--mcp-connect`） | 支持 | 不支持 | 不支持 |
+| LLDB 调试 | 支持 | 支持 | 支持 |
+| MCP 连接已打开的窗口（`--mcp-connect`） | 支持 | 支持 | 支持 |
 | MCP 独立打开文件（`--mcp`） | 支持 | 支持 | 支持 |
-| 任务中心显示进程常驻内存（RSS） | 支持 | 不支持 | 不支持 |
+| 任务中心显示进程常驻内存 | RSS | RSS | 工作集（Working Set） |
 | ARM64 汇编编辑 | 需要 `llvm-mc` | 需要 `llvm-mc` | 需要 `llvm-mc` |
-
-Windows 目前只提供 x64 预编译包。如需原生 ARM64 版本，请按[从源码构建](#从源码构建)中的 Windows 说明操作。
 
 ### Arch Linux 和 Arch Linux ARM
 
@@ -174,7 +173,9 @@ zig build
 <details>
 <summary><strong>调试进程或导出补丁</strong></summary>
 
-调试仅支持 Linux 和 macOS，需要 Python 3 和 LLDB 的 Python 绑定。按 `Ctrl+Shift+D` 选择启动进程、附加 PID 或连接远程调试服务。`Shift+F2` 切换断点，`F9` 继续，`F12` 暂停，`F7` 单步进入，`F8` 单步越过，`Ctrl+F7` 步出。
+调试需要 Python 3 和 LLDB 的 Python 绑定。按 `Ctrl+Shift+D` 选择启动进程、附加 PID 或连接远程调试服务。`Shift+F2` 切换断点，`F9` 继续，`F12` 暂停，`F7` 单步进入，`F8` 单步越过，`Ctrl+F7` 步出。
+
+**Windows 调试环境**。安装 CPython 3.8 或更高版本，以及带 Python 绑定的 LLDB。绑定要与解释器版本和架构匹配。将 `python.exe` 和 `lldb.exe` 所在目录加入 `PATH`，然后重启 Kunaui。若有多个 Python 版本，可将 `KUNA_PYTHON` 设为所选 `python.exe` 的绝对路径。若未找到绑定，将 `KUNA_LLDB_PYTHON` 设为包含 `lldb` 包的目录，例如 `C:\LLVM\lib\site-packages`。
 
 ARM64 汇编编辑需要 `llvm-mc`。选中指令后按 `Ctrl+Shift+E` 编辑，按 `Enter` 预览编码。「应用」会自动保存到当前数据库。要生成修改后的文件，按 `Ctrl+P` 打开「编辑 → 补丁写入二进制」，核对改动后指定新文件名。导出的副本可能需要重新签名。
 
@@ -230,14 +231,14 @@ Agent 默认关闭，开启后默认只读。可逐项检查、编辑或跳过�
 }
 ```
 
-**连接已打开的窗口（仅 Linux）**。打开项目，按 `Ctrl+Alt+Shift+M`，保留「只读与跳转」，点「开启服务」，再点「复制客户端配置」。将配置合并到你的 MCP 客户端。需要允许编辑时，建议选择「逐次确认」，在工作区底部核对每次修改。
+**连接已打开的窗口（Windows、macOS 和 Linux）**。打开项目，按 `Ctrl+Alt+Shift+M`，保留「只读与跳转」，点「开启服务」，再点「复制客户端配置」。将配置合并到你的 MCP 客户端。需要允许编辑时，建议选择「逐次确认」，在工作区底部核对每次修改。
 
-服务默认关闭，仅使用本机套接字。同一系统用户下的进程都能尝试连接，连接名不能当作密码。停止服务会断开客户端。「暂停跳转」只阻止导航，客户端仍可按授权读取或编辑。
+服务默认关闭。Windows 使用本机命名管道，macOS 和 Linux 使用本机 Unix 域套接字。同一系统用户下的进程都能尝试连接，连接名不能当作密码。停止服务会断开客户端。「暂停跳转」只阻止导航，客户端仍可按授权读取或编辑。
 
 <details>
-<summary><strong>Linux 窗口连接示例、选区分享和两种模式的权限</strong></summary>
+<summary><strong>窗口连接示例、选区分享和两种模式的权限</strong></summary>
 
-将 `command` 换成本机可执行文件的绝对路径。`main` 应与窗口中的连接名一致。
+将 `command` 换成本机可执行文件的绝对路径。macOS 上例如 `"/Applications/Kunaui.app/Contents/MacOS/kunaui"`，Windows 上例如 `"C:\\Kunaui\\bin\\kunaui.exe"`。`main` 应与窗口中的连接名一致，区分大小写。
 
 ```json
 {

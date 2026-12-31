@@ -64,6 +64,39 @@ fn appCenterVisible(t: *ui.Tester) bool {
     return t.hasText("任务中心") and t.hasText("AI 分析队列");
 }
 
+test "任务中心内存 · 窄屏按秒显示 RSS，缺样隐藏，关闭后停止采样" {
+    var app = State.init(a, io);
+    defer app.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(a, app.content(), .{ .width = 390, .height = 680, .scale = 1 });
+    defer t.deinit();
+    const tasks = &app.workspace.tasks;
+    t.settle(0.2);
+    try expect(tasks.rss == null and tasks.sample_at == 0);
+    try center(&t);
+    switch (@import("builtin").os.tag) {
+        .linux, .macos, .windows => {},
+        else => {
+            try expect(tasks.rss == null and tasks.sample_at == 0 and !t.containsText("RSS "));
+            return;
+        },
+    }
+    const first = tasks.rss orelse return error.MissingResidentMemory;
+    var buf: [48]u8 = undefined;
+    try expect(t.hasText(try std.fmt.bufPrint(&buf, "RSS {d} MiB", .{first})));
+    const deadline = tasks.sample_at;
+    try expect(t.ctx.frame_in == 1);
+    tasks.rss = null;
+    t.advance(0.25);
+    try expect(!t.containsText("RSS ") and tasks.sample_at == deadline);
+    t.advance(0.8);
+    try expect(t.containsText("RSS ") and tasks.sample_at > deadline);
+    t.key(.escape);
+    const last = tasks.sample_at;
+    t.advance(1.1);
+    try expect(app.workspace.dialog == null and tasks.sample_at == last and t.ctx.frame_in == null);
+}
+
 fn finishUnity(app: *State, t: *ui.Tester) !void {
     for (0..200) |_| {
         t.frame();

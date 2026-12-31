@@ -6,6 +6,7 @@ const Client = @import("mcp_source_tests.zig").Client;
 const a = std.testing.allocator;
 const expect = std.testing.expect;
 const equal = std.testing.expectEqualStrings;
+const windows = @import("builtin").os.tag == .windows;
 
 fn setup(state: *State, t: *ui.Tester, kind: kuna.Kind, data: anytype) !void {
     try t.init(a, .init(state, State.view), .{ .width = 1240, .height = 710, .scale = 1 });
@@ -23,14 +24,30 @@ fn setup(state: *State, t: *ui.Tester, kind: kuna.Kind, data: anytype) !void {
     w.layouts.adrl = false;
     w.filter();
     w.navigate(.{ .address = 4096, .symbol = 0, .kind = kind });
-    // 隔离连接状态，不创建套接字或接触标准输入输出。
-    w.mcp.listener = std.math.maxInt(c_int);
+    if (windows) {
+        var buf: [40]u8 = undefined;
+        try w.mcp.start(try std.fmt.bufPrint(&buf, "selection-{d}", .{std.Thread.getCurrentId()}));
+    } else w.mcp.listener = std.math.maxInt(c_int);
     t.settle(0.2);
 }
 
 fn reset(state: *State) void {
+    if (windows) return;
     state.workspace.mcp.client = -1;
     state.workspace.mcp.listener = -1;
+}
+
+fn connect(state: *State, t: *ui.Tester) !?std.os.windows.HANDLE {
+    const server = &state.workspace.mcp;
+    if (!windows) {
+        server.client = std.math.maxInt(c_int) - 1;
+        return null;
+    }
+    const client = try @import("mcp_windows.zig").connect(server.name(), false);
+    errdefer std.os.windows.CloseHandle(client);
+    t.frame();
+    try expect(server.client >= 0);
+    return client;
 }
 
 fn read(state: *State, alloc: std.mem.Allocator) !std.json.Value {
@@ -51,14 +68,14 @@ test "MCP 选区 · 需要客户端，右键只分享选中的字符，移动光
     try setup(&state, &t, .assembly, .{ .instructions = &instructions });
     defer t.deinit();
     defer reset(&state);
-    const w = &state.workspace;
     const r = t.findText("X1,X1,#0x5d3") orelse return error.NoOperands;
     const y = r.y + r.h / 2;
     t.drag(r.x + r.w - 1, y, r.x + r.w * 7 / 12, y);
     t.settle(0.1);
     t.rightClick(r.x + r.w - 4, y);
     try expect(t.hasText("复制选中文本") and !t.hasText("向 AI 分享选区") and !t.hasText("分享选区"));
-    w.mcp.client = std.math.maxInt(c_int) - 1;
+    const client = try connect(&state, &t);
+    defer if (windows) std.os.windows.CloseHandle(client.?);
     t.settle(0.1);
     try expect(!(try read(&state, arena.allocator())).object.get("available").?.bool);
     try t.clickText("向 AI 分享选区");
@@ -94,7 +111,8 @@ test "MCP 选区 · 窄屏分享跳过折叠正文、内部映射和折叠表达
     defer t.deinit();
     defer reset(&state);
     const w = &state.workspace;
-    w.mcp.client = std.math.maxInt(c_int) - 1;
+    const client = try connect(&state, &t);
+    defer if (windows) std.os.windows.CloseHandle(client.?);
     try t.clickText("    if (ready) {");
     @import("source_folds.zig").toggle(w);
     const expressions = @import("expr_folds.zig");
@@ -131,7 +149,8 @@ test "MCP 选区 · 超限时提示并保留上次明确分享的内容" {
     defer t.deinit();
     defer reset(&state);
     const w = &state.workspace;
-    w.mcp.client = std.math.maxInt(c_int) - 1;
+    const client = try connect(&state, &t);
+    defer if (windows) std.os.windows.CloseHandle(client.?);
     try t.clickText("00001004");
     try expect(t.shortcut(.{ .key = ui.Shortcut.up, .shift = true }));
     t.settle(0.1);

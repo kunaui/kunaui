@@ -14,7 +14,7 @@ fn start(state: *State, t: *ui.Tester, alloc: std.mem.Allocator) !Client {
     w.openConfirmed(sample);
     try support.finish(state, t);
     var buf: [40]u8 = undefined;
-    try w.mcp.start(try std.fmt.bufPrint(&buf, "live-{d}", .{std.os.linux.getpid()}));
+    try w.mcp.start(try std.fmt.bufPrint(&buf, "live-{d}", .{std.Thread.getCurrentId()}));
     w.mcp.allow_edits = true;
     w.mcp.allow_source = true;
     return .{ .state = state, .alloc = alloc, .session = .{ .phase = .ready, .allow_edits = true, .allow_source = true } };
@@ -26,7 +26,7 @@ fn click(t: *ui.Tester, text: []const u8) !void {
 }
 
 test "MCP 动态 · 展示实际结果，读取不抢焦点，暂停跳转仍能定位和恢复" {
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    if (!@import("mcp.zig").supported) return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var state = State.init(a, std.testing.io);
@@ -69,7 +69,7 @@ test "MCP 动态 · 展示实际结果，读取不抢焦点，暂停跳转仍能
 }
 
 test "MCP 动态 · 窄屏混合批次验证后才显示，点击撤销保留本地冲突" {
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    if (!@import("mcp.zig").supported) return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var state = State.init(a, std.testing.io);
@@ -110,7 +110,7 @@ test "MCP 动态 · 窄屏混合批次验证后才显示，点击撤销保留本
 }
 
 test "MCP 动态 · 核对混合批次净变更、逐项定位与复制，后续编辑不改变核对目标" {
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    if (!@import("mcp.zig").supported) return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var state = State.init(a, std.testing.io);
@@ -162,7 +162,7 @@ test "MCP 动态 · 核对混合批次净变更、逐项定位与复制，后续
 }
 
 test "MCP 动态 · 撤销后批次身份不复用，清空调用记录仍可查看，淘汰后退出核对" {
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    if (!@import("mcp.zig").supported) return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var state = State.init(a, std.testing.io);

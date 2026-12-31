@@ -33,7 +33,7 @@ fn click(t: *ui.Tester, text: []const u8) !void {
 }
 
 test "MCP 操作记录按新到旧排列，窄屏筛选失败和清空不影响连接" {
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    if (!@import("mcp.zig").supported) return error.SkipZigTest;
     var state = State.init(a, std.testing.io);
     defer state.deinit();
     var t: ui.Tester = undefined;
@@ -43,7 +43,7 @@ test "MCP 操作记录按新到旧排列，窄屏筛选失败和清空不影响�
     w.open(sample);
     try support.finish(&state, &t);
     var buf: [40]u8 = undefined;
-    try w.mcp.start(try std.fmt.bufPrint(&buf, "activity-{d}", .{std.os.linux.getpid()}));
+    try w.mcp.start(try std.fmt.bufPrint(&buf, "activity-{d}", .{std.Thread.getCurrentId()}));
     w.openDialog(.mcp);
     t.settle(0.15);
     try expect(t.hasText("停止服务"));

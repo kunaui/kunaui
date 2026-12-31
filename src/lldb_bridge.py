@@ -2,16 +2,59 @@
 import importlib.util
 import json
 import os
+from pathlib import Path
 import select
 import socket
 import subprocess
 import sys
+import time
 
-channel = socket.socket(fileno=0)
+windows = sys.platform == 'win32'
+
+
+class WindowsChannel:
+    def __init__(self):
+        import msvcrt
+        # 协议独占原管道，避免 LLDB 或被调试程序的输出混入快照。
+        self.output = os.fdopen(os.dup(1), 'wb')
+        os.dup2(2, 1, inheritable=False)
+        os.set_inheritable(2, False)
+        self.input = os.dup(0)
+        self.handle = msvcrt.get_osfhandle(self.input)
+        with open(os.devnull, 'rb') as empty:
+            os.dup2(empty.fileno(), 0, inheritable=False)
+
+    def sendall(self, packet):
+        self.output.write(packet)
+        self.output.flush()
+
+    def poll(self):
+        # Windows 的 select 只接受套接字。PeekNamedPipe 不会消费半条命令。
+        import _winapi
+        available = _winapi.PeekNamedPipe(self.handle)[0]
+        if available:
+            return os.read(self.input, min(available, 4096))
+        time.sleep(0.06)
+        return None
 
 
 def send(**data):
     channel.sendall((json.dumps(data, ensure_ascii=False) + '\n').encode('utf-8', 'replace'))
+
+
+def windows_args(text):
+    import ctypes
+    split = ctypes.windll.shell32.CommandLineToArgvW
+    split.argtypes = (ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int))
+    split.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    count = ctypes.c_int()
+    argv = split('app ' + text, ctypes.byref(count))
+    if not argv:
+        raise ctypes.WinError()
+    try:
+        return argv[1:count.value]
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.cast(argv, ctypes.c_void_p))
 
 
 def parse_request(argv):
@@ -22,10 +65,10 @@ def parse_request(argv):
         raise ValueError('调试请求无效')
     if any(char in args for char in '\x00\n\r;&|><`$'):
         raise ValueError('启动参数包含不允许的 shell 控制符')
-    parsed_args = args.split()
+    parsed_args = windows_args(args) if windows and args else args.split()
     parsed_pid = None
     if kind == 'attach':
-        if not pid.isdigit() or int(pid) == 0:
+        if not pid.isdigit() or int(pid) == 0 or (windows and int(pid) > 0xffffffff):
             raise ValueError('PID 无效')
         parsed_pid = int(pid)
     if kind in ('remote', 'reconnect') and not endpoint:
@@ -33,10 +76,65 @@ def parse_request(argv):
     return dict(kind=kind, path=path, args=parsed_args, cwd=cwd or None, pid=parsed_pid, endpoint=endpoint)
 
 
+# 保持 DLL 搜索目录生效，LLDB 会在首次使用时加载其他插件。
+dll_dirs = []
+
+
+def windows_lldb(override):
+    version = f'python{sys.version_info.major}.{sys.version_info.minor}'
+    local = Path(sys.argv[0]).parent / 'kunaui-lldb' / 'bin'
+    package = None
+    if override:
+        package = Path(override)
+        if not package.is_absolute() or not (package / 'lldb' / '__init__.py').is_file():
+            raise ImportError('KUNA_LLDB_PYTHON 应指向包含 lldb 模块的绝对目录')
+        sys.path.insert(0, str(package))
+    elif (spec := importlib.util.find_spec('lldb')) and spec.origin:
+        package = Path(spec.origin).parent.parent
+
+    # 只添加与选定模块配套的 DLL 目录，防止多套 LLVM 的 liblldb.dll 混用。
+    bins = []
+    if package:
+        bins.append(package)
+        for parent in (package, *package.parents):
+            if parent.name.lower() == 'lib':
+                bins.append(parent.parent / 'bin')
+                break
+    bins.append(local)
+    bins.extend(Path(item.strip('"')) for item in os.get_exec_path())
+    if os.getenv('ProgramFiles'):
+        bins.append(Path(os.environ['ProgramFiles']) / 'LLVM' / 'bin')
+    for directory in dict.fromkeys(bins):
+        if not directory.is_absolute():
+            continue
+        exe = directory / 'lldb.exe'
+        if not (directory / 'liblldb.dll').is_file() and not exe.is_file():
+            continue
+        if not package:
+            lib = directory.parent / 'lib'
+            for candidate in (lib / 'site-packages', lib / version / 'site-packages', directory):
+                if (candidate / 'lldb' / '__init__.py').is_file():
+                    package = candidate
+                    break
+            if not package and exe.is_file():
+                path = subprocess.check_output([str(exe), '--no-lldbinit', '-P'], timeout=5,
+                                               creationflags=subprocess.CREATE_NO_WINDOW, encoding='utf-8')
+                candidate = Path(path.strip())
+                if candidate.is_absolute() and (candidate / 'lldb' / '__init__.py').is_file():
+                    package = candidate
+            if not package:
+                continue
+            sys.path.insert(0, str(package))
+        dll_dirs.append(os.add_dll_directory(str(directory)))
+        break
+
+
 def load_api():
     # 允许指定与本机 Python 匹配的 LLDB 模块目录。
     override = os.getenv('KUNA_LLDB_PYTHON')
-    if override:
+    if windows:
+        windows_lldb(override)
+    elif override:
         sys.path.insert(0, override)
     elif not importlib.util.find_spec('lldb'):
         version = f'python{sys.version_info.major}.{sys.version_info.minor}'
@@ -77,8 +175,11 @@ class Session:
         if kind in ('remote', 'reconnect'):
             self.process = self.target.ConnectRemote(self.listener, 'connect://' + request['endpoint'], 'gdb-remote', error)
         elif kind == 'launch':
-            argv = [request['path'], *request['args']]
-            self.process = self.target.LaunchSimple(argv, None, request['cwd'], error)
+            # Launch 自动添加可执行文件名。停在入口，便于设置首个断点。
+            stream = os.devnull if windows else None
+            flags = api.eLaunchFlagDisableSTDIO if windows else 0
+            self.process = self.target.Launch(self.listener, request['args'], None, stream, stream, stream,
+                                              request['cwd'], flags, True, error)
         else:
             self.process = self.target.AttachToProcessWithID(self.listener, request['pid'], error)
         check(error)
@@ -235,8 +336,11 @@ class Session:
         force = True
         while True:
             message = ''
-            if select.select([channel], [], [], 0.06)[0]:
-                packet = channel.recv(1024)
+            if windows:
+                packet = channel.poll()
+            else:
+                packet = channel.recv(1024) if select.select([channel], [], [], 0.06)[0] else None
+            if packet is not None:
                 if not packet:
                     return
                 pending += packet
@@ -266,11 +370,15 @@ class Session:
 
 def main():
     global api, stopped
+    request = parse_request(sys.argv)
     try:
         api = load_api()
         api.SBDebugger.Initialize()
     except (ImportError, AttributeError, OSError, subprocess.SubprocessError) as exc:
-        send(state='failed', message='请安装匹配 Python 3 的 LLDB 或设置 KUNA_LLDB_PYTHON · ' + str(exc))
+        hint = '请安装匹配 Python 3 的 LLDB 或设置 KUNA_LLDB_PYTHON'
+        if windows:
+            hint = '请检查 Python 与 LLDB 的版本和架构、KUNA_LLDB_PYTHON 及 PATH 中的 LLVM\\bin'
+        send(state='failed', message=hint + ' · ' + label(str(exc)))
         return
     stopped = (api.eStateStopped, api.eStateCrashed, api.eStateSuspended)
     debugger = api.SBDebugger.Create(False)
@@ -279,7 +387,7 @@ def main():
     debugger.SkipAppInitFiles(True)
     session = None
     try:
-        session = Session(debugger, parse_request(sys.argv))
+        session = Session(debugger, request)
         session.run()
     finally:
         if session and session.process.GetState() in (*stopped, api.eStateRunning, api.eStateStepping):
@@ -288,9 +396,14 @@ def main():
         api.SBDebugger.Terminate()
 
 
-try:
-    main()
-except (BrokenPipeError, ConnectionResetError):
-    pass
-except Exception as exc:
-    send(state='failed', message=label(str(exc)))
+if __name__ == '__main__':
+    # python -c 会在应用路径前插入一个额外的 argv[0]。
+    if sys.argv[0] == '-c':
+        sys.argv.pop(0)
+    channel = WindowsChannel() if windows else socket.socket(fileno=0)
+    try:
+        main()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    except Exception as exc:
+        send(state='failed', message=label(str(exc)))

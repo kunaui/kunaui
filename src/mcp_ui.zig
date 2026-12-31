@@ -23,7 +23,7 @@ pub fn badge(w: *W, c: *ui.Context) void {
 }
 
 pub fn view(w: *W, c: *ui.Context) void {
-    if (@import("builtin").os.tag != .linux) return v.text(c, "当前系统不支持本地连接。", 13, v.muted);
+    if (!@import("mcp.zig").supported) return v.text(c, "当前系统不支持本地连接。", 13, v.muted);
     const panel = c.state(Panel, "mcp-panel");
     if (panel.frame + 1 < c.frame) panel.* = .{};
     panel.frame = c.frame;
@@ -163,11 +163,14 @@ fn connection(w: *W, c: *ui.Context) void {
     defer actions.end();
     if (live) {
         if (v.button(c, "doc.on.doc", "复制客户端配置", "", false)) {
-            const path = std.process.executablePathAlloc(w.engine.io, c.alloc()) catch {
+            const path: []const u8 = std.process.executablePathAlloc(w.engine.io, c.alloc()) catch {
                 w.dialog_error = "无法获取程序路径。";
                 return;
             };
-            const config = std.json.Stringify.valueAlloc(c.alloc(), .{ .mcpServers = .{ .kunaui = .{ .command = path, .args = .{ "--mcp-connect", server.name() } } } }, .{ .whitespace = .indent_2 }) catch return;
+            const config = std.json.Stringify.valueAlloc(c.alloc(), .{ .mcpServers = .{ .kunaui = .{ .command = path, .args = .{ "--mcp-connect", server.name() } } } }, .{ .whitespace = .indent_2 }) catch {
+                w.dialog_error = "无法生成客户端配置。";
+                return;
+            };
             c.clipboard.write(c.clipboard.ctx, config);
         }
         v.space(c);

@@ -6,6 +6,7 @@ const v = @import("style.zig");
 const A = @import("commands.zig").Action;
 const debug = @import("debug_session.zig");
 const Session = debug.Session;
+const windows = @import("builtin").os.tag == .windows;
 
 pub fn available(w: *const W, action: A) bool {
     const s = &w.debugger;
@@ -106,29 +107,41 @@ pub fn strip(w: *W, c: *C) void {
 fn setup(w: *W, c: *C, narrow: bool) void {
     const s = &w.debugger;
     const waiting = s.phase == .connecting;
+    const remote = s.request_kind == .remote or s.request_kind == .reconnect;
     if (s.target_path.text().len == 0) s.target_path.set(w.inventory.?.request.path);
+    const body = ui.div(c).column().wFull().grow().gap(10).scrollY();
+    defer body.end();
     const card = ui.div(c).column().wFull().bg(v.bg).rounded(10).p(15).gap(11);
     const top = ui.div(c).row().wFull().itemsCenter().gap(9);
-    v.mono(c, "iOS  /  debugserver", 14, v.mint);
+    v.mono(c, if (remote) "LLDB  /  gdb-remote" else if (windows) "Windows  /  LLDB" else "本地  /  LLDB", 14, v.mint);
     v.space(c);
     badge(s, c);
     top.end();
     v.text(c, std.fs.path.basename(s.target_path.text()), 14, v.ink);
     v.rule(c);
     if (!waiting) {
-        const modes = ui.div(c).row().wFull().gap(6);
-        for ([_]debug.RequestKind{ .remote, .launch, .attach, .reconnect }, [_][]const u8{ "远程连接", "启动进程", "附加 PID", "重新连接" }) |kind, title| {
-            if (v.button(c, "", title, "", s.request_kind == kind)) s.request_kind = kind;
+        const kinds = [_]debug.RequestKind{ .remote, .launch, .attach, .reconnect };
+        const titles = [_][]const u8{ "远程连接", "启动进程", "附加 PID", "重新连接" };
+        const columns: usize = if (narrow) 2 else 4;
+        for (0..kinds.len / columns) |i| {
+            const modes = ui.div(c).row().wFull().gap(6);
+            defer modes.end();
+            for (i * columns..(i + 1) * columns) |j| {
+                if (v.button(c, "", titles[j], "", s.request_kind == kinds[j]) and s.request_kind != kinds[j]) {
+                    s.request_kind = kinds[j];
+                    s.status.clear();
+                }
+            }
         }
-        modes.end();
         const target = ui.div(c).column().wFull().gap(7);
         v.text(c, "目标文件路径", 12, v.muted);
         const path = ui.textField(c, &s.target_path, .{ .width = .fill, .mono = true, .size = 14, .select_all_on_focus = true });
         target.end();
         if (path.changed) s.status.clear();
+        var submitted = path.submitted;
         if (s.request_kind == .launch) {
             const args = ui.div(c).column().wFull().gap(7);
-            v.text(c, "启动参数（可选，空格分隔）", 12, v.muted);
+            v.text(c, if (windows) "启动参数（含空格的参数请用双引号）" else "启动参数（可选，空格分隔）", 12, v.muted);
             const field = ui.textField(c, &s.arguments, .{ .width = .fill, .mono = true, .size = 14, .select_all_on_focus = true });
             args.end();
             if (field.changed) s.status.clear();
@@ -137,44 +150,59 @@ fn setup(w: *W, c: *C, narrow: bool) void {
             const dir = ui.textField(c, &s.working_directory, .{ .width = .fill, .mono = true, .size = 14, .select_all_on_focus = true });
             cwd.end();
             if (dir.changed) s.status.clear();
+            submitted = submitted or field.submitted or dir.submitted;
         } else if (s.request_kind == .attach) {
             const field = ui.div(c).column().wFull().gap(7);
             v.text(c, "进程 PID", 12, v.muted);
             const pid = ui.textField(c, &s.pid, .{ .width = .fill, .mono = true, .size = 14, .select_all_on_focus = true });
             field.end();
             if (pid.changed) s.status.clear();
+            submitted = submitted or pid.submitted;
+        } else {
+            const line = ui.div(c).row().wFull().gap(10);
+            const host = ui.div(c).column().w(0).grow().gap(7);
+            v.text(c, "主机地址", 12, v.muted);
+            const h = ui.textField(c, &s.host, .{ .width = .fill, .mono = true, .size = 14, .select_all_on_focus = true });
+            host.end();
+            const port = ui.div(c).column().w(if (narrow) 86 else 122).gap(7);
+            v.text(c, "端口", 12, v.muted);
+            const p = ui.textField(c, &s.port, .{ .width = .fill, .mono = true, .size = 14, .select_all_on_focus = true });
+            port.end();
+            line.end();
+            if (h.changed or p.changed) s.status.clear();
+            submitted = submitted or h.submitted or p.submitted;
         }
-        const line = ui.div(c).row().wFull().gap(10);
-        const host = ui.div(c).column().w(0).grow().gap(7);
-        v.text(c, "主机地址", 12, v.muted);
-        const h = ui.textField(c, &s.host, .{ .width = .fill, .mono = true, .size = 14, .select_all_on_focus = true });
-        host.end();
-        const port = ui.div(c).column().w(if (narrow) 86 else 122).gap(7);
-        v.text(c, "端口", 12, v.muted);
-        const p = ui.textField(c, &s.port, .{ .width = .fill, .mono = true, .size = 14, .select_all_on_focus = true });
-        port.end();
-        line.end();
-        if (h.changed or p.changed) s.status.clear();
         const row = ui.div(c).row().wFull().itemsCenter().gap(8);
-        if (v.button(c, "", "本地转发", "", false)) s.host.set("127.0.0.1");
+        if (remote and v.button(c, "", "本地转发", "", false)) s.host.set("127.0.0.1");
         v.space(c);
-        if (!w.offline and (v.button(c, "", "连接设备", if (narrow) "" else "Enter", true) or h.submitted or p.submitted)) {
+        const action = switch (s.request_kind) {
+            .remote, .reconnect => "连接设备",
+            .launch => "启动调试",
+            .attach => "附加进程",
+        };
+        if (!w.offline and (v.button(c, "", action, if (narrow) "" else "Enter", true) or submitted)) {
             c.focusId(0);
             s.connect(w, c);
         }
         row.end();
     } else {
-        v.mono(c, c.print("{s}  ·  {s}", .{ s.host.text(), s.port.text() }), 14, v.gold);
+        v.mono(c, switch (s.request_kind) {
+            .remote, .reconnect => c.print("{s}  ·  {s}", .{ s.host.text(), s.port.text() }),
+            .launch => "正在启动调试目标",
+            .attach => c.print("正在附加 PID {s}", .{s.pid.text()}),
+        }, 14, v.gold);
         if (v.button(c, "", "取消连接", "", false)) s.send(c, "detach", null);
     }
     card.end();
-    const help = ui.div(c).column().wFull().grow().gap(10).scrollY();
-    defer help.end();
     if (w.offline or s.status.text().len != 0) ui.text(c, if (w.offline) "请先重新关联本地二进制文件。" else s.status.text(), .{ .size = 13, .color = v.red, .wrap = true });
-    v.text(c, "连接前准备", 14, v.ink);
-    ui.text(c, "在设备上用 debugserver 附加到已授权调试的进程。打开同一版本的本地文件，填写设备地址或 USB 转发端口。", .{ .size = 13, .color = v.muted, .wrap = true });
-    ui.text(c, "调试协议没有加密或身份验证。建议使用本地转发，避免向公网开放端口。", .{ .size = 13, .color = v.gold, .wrap = true });
-    v.text(c, "需要 Python 3 和 LLDB Python 模块", 12, v.faint);
+    v.text(c, if (remote) "连接前准备" else "本地调试", 14, v.ink);
+    ui.text(c, switch (s.request_kind) {
+        .remote, .reconnect => "在设备上用 debugserver 或 lldb-server gdbserver 附加到已授权调试的进程。打开同一版本的本地文件，填写设备地址或本地转发端口。",
+        .launch => "仅启动可信的本地可执行文件。程序会在入口暂停，设置断点后按继续运行。",
+        .attach => "请填写已获调试授权的进程 PID，并确认目标文件与正在运行的程序一致。",
+    }, .{ .size = 13, .color = v.muted, .wrap = true });
+    if (remote) ui.text(c, "调试协议没有加密或身份验证。建议使用本地转发，避免向公网开放端口。", .{ .size = 13, .color = v.gold, .wrap = true });
+    ui.text(c, if (windows) "需要 Python 3.8+ 和匹配的 LLDB Python 模块。可用 KUNA_PYTHON 指定 python.exe，KUNA_LLDB_PYTHON 指定模块目录。" else "需要 Python 3 和 LLDB Python 模块", .{ .size = 12, .color = v.faint, .wrap = true });
 }
 
 fn watchesChanged(w: *W) void {
@@ -360,7 +388,7 @@ fn inspect(w: *W, c: *C, width: f32) void {
 }
 
 pub fn view(w: *W, c: *C) void {
-    if (!@import("debug_session.zig").supported) return v.text(c, "远程 LLDB 调试仅支持 Linux 和 macOS。", 14, v.muted);
+    if (!debug.supported) return v.text(c, "LLDB 调试仅支持 Windows、Linux 和 macOS。", 14, v.muted);
     const width = @min(760, c.size.w - 30) - 36;
     if (w.debugger.online()) return inspect(w, c, width);
     setup(w, c, width < 480);

@@ -5,6 +5,7 @@ const W = workspace.Workspace;
 const C = ui.Context;
 const v = @import("style.zig");
 const auto = @import("auto_analysis.zig");
+const memory = @import("task_memory.zig");
 const loader = @import("il2cpp_load.zig");
 const Job = @import("project.zig").Job;
 const Mode = @FieldType(Job, "mode");
@@ -93,25 +94,15 @@ pub const State = struct {
         s.timers.getPtr(.comparison).tick(c.time, w.il2cpp_reports.job != null or readingMethod(w));
         s.timers.getPtr(.ai).tick(c.time, w.chat.job != null or w.chat.queue.running);
         s.timers.getPtr(.database).tick(c.time, w.database != null);
-        if (w.dialog == .tasks and @import("builtin").os.tag == .linux) {
+        if (memory.supported and w.dialog == .tasks) {
             if (c.time >= s.sample_at) {
-                s.rss = resident(w.engine.io);
+                s.rss = memory.residentMiB(w.engine.io);
                 s.sample_at = c.time + 1;
             }
             c.frameIn(1);
         }
     }
 };
-
-fn resident(io: std.Io) ?usize {
-    if (@import("builtin").os.tag != .linux) return null;
-    var buf: [512]u8 = undefined;
-    const data = std.Io.Dir.cwd().readFile(io, "/proc/self/statm", &buf) catch return null;
-    var parts = std.mem.tokenizeScalar(u8, data, ' ');
-    _ = parts.next();
-    const pages = std.fmt.parseInt(usize, parts.next() orelse return null, 10) catch return null;
-    return pages * std.heap.pageSize() / (1024 * 1024);
-}
 
 fn readingMethod(w: *const W) bool {
     const engines = w.il2cpp_reports.method.engines;

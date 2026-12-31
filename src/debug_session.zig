@@ -3,7 +3,7 @@ const ui = @import("nanoui").ui;
 const W = @import("workspace.zig").Workspace;
 const posix = std.posix;
 const os = @import("builtin").os.tag;
-pub const supported = os == .linux or os == .macos;
+pub const supported = os == .linux or os == .macos or os == .windows;
 const c = std.c;
 const Allocator = std.mem.Allocator;
 pub const Phase = enum { idle, connecting, stopped, running, closed, failed };
@@ -67,7 +67,7 @@ pub fn validateRequest(request: Request) !void {
     switch (request.kind) {
         .remote, .reconnect => if (request.endpoint.len == 0) return error.BadEndpoint,
         .launch => {},
-        .attach => if (request.pid == null or request.pid.? == 0) return error.BadPid,
+        .attach => if (request.pid == null or request.pid.? == 0 or (os == .windows and request.pid.? > std.math.maxInt(u32))) return error.BadPid,
     }
 }
 
@@ -104,12 +104,23 @@ pub fn endpoint(buf: []u8, host: []const u8, port: []const u8) ![]const u8 {
     return std.fmt.bufPrint(buf, "{s}:{d}", .{ host, number });
 }
 
-const Link = struct {
+const Link = if (os == .windows) @import("debug_windows.zig") else SocketLink;
+
+fn startLink(io: std.Io, request: Request) !Link {
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const n = try std.process.executablePath(io, &buf);
+    var pid_buf: [24]u8 = undefined;
+    const pid = if (request.pid) |value| try std.fmt.bufPrint(&pid_buf, "{d}", .{value}) else "";
+    const args = [_][]const u8{ buf[0..n], @tagName(request.kind), request.path, request.args, request.cwd, pid, request.endpoint };
+    return Link.start(io, @embedFile("lldb_bridge.py"), args);
+}
+
+const SocketLink = struct {
     child: std.process.Child,
     fd: c_int,
     io: std.Io,
 
-    fn start(io: std.Io, request: Request) !Link {
+    fn start(io: std.Io, script: []const u8, args: [7][]const u8) !SocketLink {
         var sockets: [2]c_int = undefined;
         const flags = if (os == .macos) c.SOCK.STREAM else c.SOCK.STREAM | c.SOCK.CLOEXEC;
         if (c.socketpair(c.AF.UNIX, flags, 0, &sockets) != 0) return error.SocketPair;
@@ -119,12 +130,9 @@ const Link = struct {
         if (os == .macos) for (sockets) |fd| {
             if (c.fcntl(fd, c.F.SETFD, @as(c_int, c.FD_CLOEXEC)) < 0) return error.SocketPair;
         };
-        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        const n = try std.process.executablePath(io, &buf);
-        var pid_buf: [24]u8 = undefined;
-        const pid = if (request.pid) |value| try std.fmt.bufPrint(&pid_buf, "{d}", .{value}) else "";
+        const argv = [_][]const u8{ "python3", "-I", "-u", "-c", script } ++ args;
         const child = try std.process.spawn(io, .{
-            .argv = &.{ "python3", "-I", "-u", "-c", @embedFile("lldb_bridge.py"), buf[0..n], @tagName(request.kind), request.path, request.args, request.cwd, pid, request.endpoint },
+            .argv = &argv,
             .stdin = .{ .file = .{ .handle = sockets[1], .flags = .{ .nonblocking = false } } },
             .stdout = .ignore,
             .stderr = .ignore,
@@ -132,12 +140,21 @@ const Link = struct {
         return .{ .fd = sockets[0], .child = child, .io = io };
     }
 
-    fn send(self: *Link, bytes: []const u8) bool {
+    fn receive(self: *SocketLink, buf: []u8) !?usize {
+        const n = c.recv(self.fd, buf.ptr, buf.len, c.MSG.DONTWAIT);
+        if (n < 0) return switch (c.errno(n)) {
+            .AGAIN, .INTR => null,
+            else => error.ReceiveFailed,
+        };
+        return @intCast(n);
+    }
+
+    fn send(self: *SocketLink, bytes: []const u8) bool {
         if (!supported) unreachable;
         return c.send(self.fd, bytes.ptr, bytes.len, c.MSG.DONTWAIT | c.MSG.NOSIGNAL) == bytes.len;
     }
 
-    fn close(self: *Link, graceful: bool) void {
+    fn close(self: *SocketLink, graceful: bool) void {
         if (!supported) unreachable;
         // 切换文件或关闭窗口时，先给 LLDB 机会分离进程。
         if (graceful and self.send("detach\n")) {
@@ -191,7 +208,16 @@ pub const Session = struct {
     }
 
     pub fn request(s: *const Session, endpoint_text: []const u8, pid_value: ?u64) Request {
-        return .{ .kind = s.request_kind, .path = s.target_path.text(), .args = s.arguments.text(), .cwd = s.working_directory.text(), .pid = pid_value, .endpoint = endpoint_text };
+        var value: Request = .{ .kind = s.request_kind, .path = s.target_path.text() };
+        switch (s.request_kind) {
+            .launch => {
+                value.args = s.arguments.text();
+                value.cwd = s.working_directory.text();
+            },
+            .attach => value.pid = pid_value,
+            .remote, .reconnect => value.endpoint = endpoint_text,
+        }
+        return value;
     }
 
     pub fn online(s: *const Session) bool {
@@ -226,15 +252,19 @@ pub const Session = struct {
             "";
         if (s.target_path.text().len == 0) s.target_path.set(w.inventory.?.request.path);
         const pid_value = if (s.request_kind == .attach) parsePid(s.pid.text()) catch return s.status.set("请填写有效的 PID。") else null;
-        const request_value = s.request(if (s.request_kind == .remote or s.request_kind == .reconnect) remote else "", pid_value);
+        const request_value = s.request(remote, pid_value);
         validateRequest(request_value) catch |err| return s.status.set(switch (err) {
             error.MissingTarget => "请填写目标文件路径。",
             error.UnsafeArguments => "参数只允许作为纯文本传递，不能包含 shell 控制符。",
             error.BadPid => "请填写有效的 PID。",
             else => "调试请求无效。",
         });
-        s.link = Link.start(w.engine.io, request_value) catch |err| {
+        s.link = startLink(w.engine.io, request_value) catch |err| {
             s.phase = .failed;
+            if (os == .windows) return s.status.set(switch (err) {
+                error.PythonNotFound, error.InvalidPythonPath, error.FileNotFound => "找不到 Python 3，请将 python.exe 加入 PATH，或将 KUNA_PYTHON 设为解释器的绝对路径。",
+                else => ctx.print("无法启动调试桥接进程 · {s}", .{@errorName(err)}),
+            });
             return s.status.set(ctx.print("启动失败 · {s} · 需要 Python 3 和 LLDB", .{@errorName(err)}));
         };
         s.phase = .connecting;
@@ -316,16 +346,21 @@ pub const Session = struct {
         if (s.link == null) return;
         var buf: [16384]u8 = undefined;
         for (0..16) |_| {
-            const n = c.recv(s.link.?.fd, &buf, buf.len, c.MSG.DONTWAIT);
-            if (n < 0) switch (c.errno(n)) {
-                .AGAIN, .INTR => break,
-                else => return s.finish(.failed, "调试通道读取失败"),
-            };
-            if (n == 0) return s.finish(.failed, "LLDB 意外退出，请检查运行库或设备连接");
-            s.receive(w.engine.gpa, buf[0..@intCast(n)]) catch return s.finish(.failed, "LLDB 返回了无效数据");
+            const n = (s.link.?.receive(&buf) catch return s.finish(.failed, "调试通道读取失败")) orelse break;
+            if (n == 0) {
+                if (os == .windows) {
+                    const detail = s.link.?.diagnostic();
+                    if (detail.len > 0) return s.finish(.failed, ctx.print("调试桥接进程退出 · {s}", .{detail}));
+                }
+                return s.finish(.failed, "LLDB 意外退出，请检查运行库或设备连接");
+            }
+            s.receive(w.engine.gpa, buf[0..n]) catch return s.finish(.failed, "LLDB 返回了无效数据");
             if (s.link == null) return;
         }
-        if (s.due != null and ctx.time >= s.due.?) return s.finish(.failed, "LLDB 请求超时，请检查端口与 debugserver 状态");
+        if (s.due != null and ctx.time >= s.due.?) return s.finish(.failed, switch (s.request_kind) {
+            .remote, .reconnect => "LLDB 请求超时，请检查端口与远程调试服务状态",
+            .launch, .attach => "LLDB 请求超时，请检查本地进程和调试权限",
+        });
         // 仅在暂停时同步变更，后续单步由桥接进程随快照刷新。
         if (s.phase == .stopped and s.due == null and s.data.watch_revision != s.watches.revision) {
             const items = s.watches.request(ctx.alloc()) catch return s.finish(.failed, "无法准备内存观察");

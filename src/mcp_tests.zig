@@ -25,6 +25,7 @@ fn response(s: *Session, alloc: std.mem.Allocator, state: *State, line: []const 
 }
 
 test {
+    _ = @import("mcp_windows_tests.zig");
     _ = @import("mcp_tool_tests.zig");
     _ = @import("mcp_source_tests.zig");
     _ = @import("mcp_activity_tests.zig");
@@ -87,7 +88,7 @@ test "MCP · 握手、通知隔离、工具发现和协议错误" {
 }
 
 test "MCP · 窄屏授权、复制配置、重名、停止和切换项目自动断开" {
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    if (!mcp.supported) return error.SkipZigTest;
     var state = State.init(a, std.testing.io);
     defer state.deinit();
     var t: ui.Tester = undefined;
@@ -108,7 +109,7 @@ test "MCP · 窄屏授权、复制配置、重名、停止和切换项目自动�
     t.settle(0.1);
     try expect(w.mcp.listener < 0 and w.dialog_error != null);
     var buf: [40]u8 = undefined;
-    const name = try std.fmt.bufPrint(&buf, "test-{d}", .{std.os.linux.getpid()});
+    const name = try std.fmt.bufPrint(&buf, "test-{d}", .{std.Thread.getCurrentId()});
     w.input.set(name);
     try t.clickText("开启服务");
     t.settle(0.2);
@@ -120,7 +121,11 @@ test "MCP · 窄屏授权、复制配置、重名、停止和切换项目自动�
     try t.clickText("复制客户端配置");
     const data = try std.json.parseFromSlice(std.json.Value, a, t.clipboard.items, .{});
     defer data.deinit();
-    const args = data.value.object.get("mcpServers").?.object.get("kunaui").?.object.get("args").?.array.items;
+    const server = data.value.object.get("mcpServers").?.object.get("kunaui").?.object;
+    const path = try std.process.executablePathAlloc(std.testing.io, a);
+    defer a.free(path);
+    try equal(path, server.get("command").?.string);
+    const args = server.get("args").?.array.items;
     try equal("--mcp-connect", args[0].string);
     try equal(name, args[1].string);
     try t.clickText("停止服务");
@@ -131,6 +136,75 @@ test "MCP · 窄屏授权、复制配置、重名、停止和切换项目自动�
     try support.finish(&state, &t);
     try expect(w.mcp.listener < 0);
     try second.start(name);
+}
+
+test "MCP 命名管道 · 只读拒绝远程编辑，取消通知精确匹配待审批请求" {
+    if (@import("builtin").os.tag != .windows) return error.SkipZigTest;
+    const pipe = @import("mcp_windows.zig");
+    var state = State.init(a, std.testing.io);
+    defer state.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(a, state.content(), .{ .width = 1024, .height = 720, .scale = 1 });
+    defer t.deinit();
+    const w = &state.workspace;
+    w.openConfirmed(sample);
+    try support.finish(&state, &t);
+    var buf: [40]u8 = undefined;
+    const name = try std.fmt.bufPrint(&buf, "review-{d}", .{std.Thread.getCurrentId()});
+    const edit = init ++ "\n" ++ ready ++ "\n" ++
+        \\{"jsonrpc":"2.0","id":"edit","method":"tools/call","params":{"name":"rename","arguments":{"address":"0x1000","name":"unsafe_edit"}}}
+        \\
+    ;
+    for ([_]bool{ false, true }) |allow| {
+        w.mcp.allow_edits = allow;
+        w.mcp.require_review = allow;
+        try w.mcp.start(name);
+        defer w.mcp.deinit(a);
+        const client = try pipe.connect(name, false);
+        defer std.os.windows.CloseHandle(client);
+        try expect(try pipe.write(client, edit) == edit.len);
+        t.frame();
+        try expect(w.mcp.client >= 0);
+        if (allow) {
+            try expect(w.mcp.approval != null);
+            const unrelated =
+                \\{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":9}}
+                \\
+            ;
+            try expect(try pipe.write(client, unrelated) == unrelated.len);
+            t.frame();
+            try expect(w.mcp.approval != null);
+            const cancel =
+                \\{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"edit"}}
+                \\
+            ;
+            try expect(try pipe.write(client, cancel) == cancel.len);
+            t.frame();
+            try expect(w.mcp.approval == null and !w.mcp.editing());
+            try expect(w.mcp.activity.len == 1 and w.mcp.activity.at(0).detail.problem.? == error.EditCancelled);
+        } else {
+            try expect(w.mcp.approval == null and w.mcp.activity.len == 1 and w.mcp.activity.at(0).detail.problem.? == error.ReadOnly);
+        }
+        try expect(!w.book.dirty and w.book.at(0x1000).alias.len == 0);
+    }
+
+    // 请求和取消在同一批输入中。后台验证开始后缓冲区会移动，仍要按原始 ID 取消。
+    w.openAt(0x1000, .pseudocode);
+    try support.finish(&state, &t);
+    w.mcp.allow_edits = true;
+    w.mcp.allow_source = true;
+    try w.mcp.start(name);
+    const client = try pipe.connect(name, false);
+    defer std.os.windows.CloseHandle(client);
+    const queued = init ++ "\n" ++ ready ++ "\n" ++
+        \\{"jsonrpc":"2.0","id":"job","method":"tools/call","params":{"name":"rename_variable","arguments":{"address":"0x1000","variable":"status","name":"result"}}}
+        \\{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"job"}}
+        \\
+    ;
+    try expect(try pipe.write(client, queued) == queued.len);
+    t.frame();
+    try expect(w.mcp.activity.len == 1 and w.mcp.activity.at(0).detail.problem.? == error.EditCancelled);
+    try expect(!w.mcp.editing() and w.types.batch == null and !w.book.dirty);
 }
 
 test "MCP · 只读会话不能绕过工具列表，允许标注时不能远程保存界面项目" {

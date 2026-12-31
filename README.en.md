@@ -14,18 +14,19 @@ Disassembly, decompilation, and cross-reference analysis all run locally. You ca
 
 ### Download prebuilt binaries
 
-1. Sign in to GitHub and open the [desktop workflow runs on `main`](https://github.com/kunaui/kunaui/actions?query=workflow%3ADesktop+branch%3Amain).
-2. Choose a successful run for a commit you trust on the `main` branch of `kunaui/kunaui`. Scroll to **Artifacts** on the run summary and download the artifact for your system.
+1. Sign in to GitHub. For a specific version, choose a successful [Release validation](https://github.com/kunaui/kunaui/actions/workflows/release-validation.yml) run for the desired `v*` tag. For development builds, choose a successful [Desktop run on `main`](https://github.com/kunaui/kunaui/actions?query=workflow%3ADesktop+branch%3Amain) for a commit you trust.
+2. Scroll to **Artifacts** on the run summary and download the artifact for your system.
 3. Extract the ZIP. On Linux and macOS, also extract the `.tar.gz` inside it to preserve executable permissions. Keep the extracted files together, including the Magpie plugin, licenses, and third-party notices.
 
 | System | GitHub artifact | After extracting the ZIP |
 | --- | --- | --- |
 | Linux x64 | `kunaui-linux-x64` | Extract `kunaui-linux-x64.tar.gz` and run `./bin/kunaui` |
 | Linux ARM64 | `kunaui-linux-arm64` | Extract `kunaui-linux-arm64.tar.gz` and run `./bin/kunaui` |
-| macOS on Apple silicon | `kunaui-macos-arm64` | Extract `kunaui-macos-arm64.tar.gz` and open `Kunaui.app` |
+| macOS on Intel and Apple silicon | `kunaui-macos-universal` | Extract `kunaui-macos-universal.tar.gz` and open `Kunaui.app` |
 | Windows x64 | `kunaui-windows-x64` | Run `bin/kunaui.exe` directly from the extracted folder |
+| Windows ARM64 | `kunaui-windows-arm64` | Run `bin/kunaui.exe` directly from the extracted folder |
 
-The Linux binaries are built on Ubuntu 24.04 and need compatible GTK 3, libcurl, and SQLite runtime libraries. Windows requires the x64 Microsoft Visual C++ Redistributable. The macOS app has no Developer ID signature or notarization, so macOS may block it from opening.
+The Linux binaries are built on Ubuntu 24.04 and need compatible GTK 3, libcurl, and SQLite runtime libraries. Install the Microsoft Visual C++ Redistributable that matches your Windows package. The universal Mac app requires macOS 13 or later. It has no Developer ID signature or notarization, so macOS may block it from opening.
 
 Artifacts expire, and older runs may have no downloads. If you can't find a suitable artifact, [build from source](#build-from-source). If Kunaui is already running, start with [your first analysis](#your-first-analysis).
 
@@ -33,13 +34,11 @@ Artifacts expire, and older runs may have no downloads. If you can't find a suit
 
 | Feature | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| LLDB debugging | Yes | Yes | No |
-| Connect MCP to an open window (`--mcp-connect`) | Yes | No | No |
+| LLDB debugging | Yes | Yes | Yes |
+| Connect MCP to an open window (`--mcp-connect`) | Yes | Yes | Yes |
 | Open a file in a standalone MCP process (`--mcp`) | Yes | Yes | Yes |
-| Show resident memory (RSS) in the task center | Yes | No | No |
+| Show resident process memory in the task center | RSS | RSS | Working set |
 | Edit ARM64 assembly | Requires `llvm-mc` | Requires `llvm-mc` | Requires `llvm-mc` |
-
-Prebuilt Windows binaries are available for x64 only. For a native ARM64 build, follow the Windows instructions under [Build from source](#build-from-source).
 
 ### Arch Linux and Arch Linux ARM
 
@@ -175,7 +174,9 @@ Kunaui recognizes layouts from metadata versions 16–31 and 39. It can't yet ma
 <details>
 <summary><strong>Debug a process or export a patch</strong></summary>
 
-Debugging is available on Linux and macOS only and requires Python 3 and the LLDB Python bindings. Press `Ctrl+Shift+D` to launch a process, attach by PID, or connect to a remote debugging service. Use `Shift+F2` to toggle a breakpoint, `F9` to continue, `F12` to pause, `F7` to step into, `F8` to step over, and `Ctrl+F7` to step out.
+Debugging requires Python 3 and the LLDB Python bindings. Press `Ctrl+Shift+D` to launch a process, attach by PID, or connect to a remote debugging service. Use `Shift+F2` to toggle a breakpoint, `F9` to continue, `F12` to pause, `F7` to step into, `F8` to step over, and `Ctrl+F7` to step out.
+
+**On Windows**, install CPython 3.8 or later and a build of LLDB with Python bindings that match the interpreter's version and architecture. Add the directories containing `python.exe` and `lldb.exe` to `PATH`, then restart Kunaui. To select a specific interpreter, set `KUNA_PYTHON` to the absolute path to `python.exe`. If Kunaui cannot find the bindings, set `KUNA_LLDB_PYTHON` to the directory containing the `lldb` package, such as `C:\LLVM\lib\site-packages`.
 
 Editing ARM64 assembly requires `llvm-mc`. Select an instruction, press `Ctrl+Shift+E` to edit it, and press `Enter` to preview the encoding. **Apply** (应用) saves the edit to the current database automatically. To create a patched file, press `Ctrl+P` to open **Edit → Write patches to binary** (编辑 → 补丁写入二进制). Review the changes and choose a new filename. You may need to sign the exported copy again.
 
@@ -231,14 +232,14 @@ You can queue up to 6 waiting read-only tasks. The `.kdb` omits ordinary chat hi
 }
 ```
 
-**Connect to an open window (Linux only).** Open a project and press `Ctrl+Alt+Shift+M`. Keep **Read-only and navigation** (只读与跳转) selected, click **Start service** (开启服务), then **Copy client configuration** (复制客户端配置). Merge the configuration into your MCP client's settings. To allow edits, choose **Confirm each change** (逐次确认) so you can review each one at the bottom of the workspace.
+**Connect to an open window (Windows, macOS, and Linux).** Open a project and press `Ctrl+Alt+Shift+M`. Keep **Read-only and navigation** (只读与跳转) selected, click **Start service** (开启服务), then **Copy client configuration** (复制客户端配置). Merge the configuration into your MCP client's settings. To allow edits, choose **Confirm each change** (逐次确认) so you can review each one at the bottom of the workspace.
 
-The service is off by default and uses only a local socket. Any process running as the same operating system user can try to connect. Treat the connection name as public. Stopping the service disconnects clients. **Pause navigation** (暂停跳转) blocks only navigation. Clients retain their existing read and edit permissions.
+The service is off by default. It uses a local named pipe on Windows and a Unix domain socket on macOS and Linux. Any process running as the same operating system user can try to connect. Treat the connection name as public. Stopping the service disconnects clients. **Pause navigation** (暂停跳转) blocks only navigation. Clients retain their existing read and edit permissions.
 
 <details>
-<summary><strong>Linux window configuration, selection sharing, and permissions for both modes</strong></summary>
+<summary><strong>Window configuration, selection sharing, and permissions for both modes</strong></summary>
 
-Replace `command` with the absolute path to your local executable. The connection name `main` must match the name shown in the window.
+Replace `command` with the absolute path to your executable, such as `"/Applications/Kunaui.app/Contents/MacOS/kunaui"` on macOS or `"C:\\Kunaui\\bin\\kunaui.exe"` on Windows. The connection name `main` must match the name shown in the window, including capitalization.
 
 ```json
 {

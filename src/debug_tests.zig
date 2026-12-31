@@ -11,6 +11,7 @@ const sample = @import("config").root ++ "/tests/fixtures/got-slot-noreturn/stat
 
 test {
     _ = @import("debug_workflow_tests.zig");
+    _ = @import("debug_windows.zig");
 }
 
 test "远程 LLDB · 转发端点、IPv6 和非法端口" {
@@ -160,7 +161,7 @@ test "远程 LLDB · 调试菜单、输入验证、窄屏寄存器与栈帧跳�
     try t.clickText("远程 LLDB 调试");
     t.settle(0.1);
     if (!@import("debug_session.zig").supported) {
-        try expect(w.dialog == .debugger and t.containsText("仅支持 Linux 和 macOS") and !t.hasText("连接设备"));
+        try expect(w.dialog == .debugger and t.containsText("仅支持 Windows、Linux 和 macOS") and !t.hasText("连接设备"));
         return;
     }
     try expect(w.dialog == .debugger and t.hasText("连接设备"));
@@ -168,6 +169,25 @@ test "远程 LLDB · 调试菜单、输入验证、窄屏寄存器与栈帧跳�
     try t.clickText("连接设备");
     t.settle(0.1);
     try expect(w.debugger.link == null and t.containsText("端口范围"));
+    try t.clickText("启动进程");
+    t.settle(0.1);
+    try expect(t.hasText("启动调试") and !t.hasText("主机地址") and !t.hasText("连接设备"));
+    if (@import("builtin").os.tag == .windows) {
+        try expect(t.hasText("Windows  /  LLDB") and t.containsText("含空格的参数请用双引号"));
+        w.debugger.target_path.set("C:\\工作 目录\\测试.exe");
+        w.debugger.working_directory.set("C:\\工作 目录");
+        w.debugger.arguments.set("--file \"配置 文件.txt\"");
+        try debug.validateRequest(w.debugger.request("", null));
+        try std.testing.expectError(error.BadPid, debug.validateRequest(.{ .kind = .attach, .path = sample, .pid = 0x100000000 }));
+    }
+    w.debugger.arguments.set("bad;argument");
+    try t.clickText("附加 PID");
+    t.settle(0.1);
+    try debug.validateRequest(w.debugger.request("", 42));
+    try expect(t.hasText("进程 PID") and !t.hasText("端口"));
+    try t.clickText("附加进程");
+    t.settle(0.1);
+    try expect(w.debugger.link == null and t.containsText("有效的 PID"));
     t.key(.escape);
     t.settle(0.1);
     try expect(t.shortcut(.{ .key = 'd', .ctrl = true, .shift = true }));

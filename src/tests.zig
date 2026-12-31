@@ -18,6 +18,7 @@ test {
     _ = @import("session_tests.zig");
     _ = @import("organization_tests.zig");
     _ = @import("workflow_tests.zig");
+    _ = @import("mcp_relay_tests.zig");
     _ = @import("listing_selection_tests.zig");
     _ = @import("class_member_tests.zig");
     _ = @import("class_draft_tests.zig");

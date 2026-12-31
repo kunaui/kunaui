@@ -22,7 +22,7 @@ fn setup(state: *State, t: *ui.Tester, alloc: std.mem.Allocator) !Client {
     try click(t, "源码编辑");
     try click(t, "逐次确认");
     var buf: [40]u8 = undefined;
-    w.input.set(try std.fmt.bufPrint(&buf, "approve-{d}", .{std.os.linux.getpid()}));
+    w.input.set(try std.fmt.bufPrint(&buf, "approve-{d}", .{std.Thread.getCurrentId()}));
     try click(t, "开启服务");
     try expect(w.mcp.require_review and w.mcp.listener >= 0);
     t.key(.escape);
@@ -46,7 +46,7 @@ fn finish(client: *Client, t: *ui.Tester, failed: bool) ![]const u8 {
 }
 
 test "MCP 逐次确认 · 拒绝无副作用，允许标注返回原协议字段，撤销方向正确" {
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    if (!@import("mcp.zig").supported) return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var state = State.init(a, std.testing.io);
@@ -91,7 +91,7 @@ test "MCP 逐次确认 · 拒绝无副作用，允许标注返回原协议字段
 }
 
 test "MCP 逐次确认 · 混合批次在批准后验证，保留等待期间本地修改" {
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    if (!@import("mcp.zig").supported) return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var state = State.init(a, std.testing.io);

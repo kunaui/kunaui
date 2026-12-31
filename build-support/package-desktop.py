@@ -43,9 +43,9 @@ def package(prefix: Path, name: str) -> None:
     if sys.platform == "darwin":
         bundle = prefix / "Kunaui.app"
         add_licenses(bundle / "Contents/Resources/licenses")
-        # Apple Silicon 使用本地临时签名，不需要开发者证书。
+        # 合并并加入许可证后再签名，逐一验证两个架构。
         subprocess.run(["codesign", "--force", "--sign", "-", bundle], check=True)
-        subprocess.run(["codesign", "--verify", "--strict", bundle], check=True)
+        subprocess.run(["codesign", "--verify", "--strict", "--all-architectures", bundle], check=True)
         files = [bundle.name]
     else:
         add_licenses(prefix / "share/kunaui/licenses")

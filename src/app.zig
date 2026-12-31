@@ -285,7 +285,7 @@ fn overlay(w: *W, c: *C) void {
     const preferred: f32 = switch (mode) {
         .fonts, .function_filters, .toolbar, .tasks, .recent, .layouts, .groups, .review, .export_code, .recovery => 560,
         .evidence, .selection_explain => 620,
-        .frame, .paths, .find, .types, .signatures, .listing_search, .fields => 580,
+        .frame, .paths, .find, .types, .signatures, .listing_search, .fields, .debugger => 580,
         .help => 604,
         .byte_search => 540,
         .overview => 600,
@@ -303,7 +303,6 @@ fn overlay(w: *W, c: *C) void {
         .patches => 576,
         .pane_links => 470,
         .mcp => if (c.size.w < 540) 540 else 508,
-        .debugger => if (w.debugger.online() or c.size.w < 620) 580 else 462,
         .theme => 514,
         .resume_session => @min(540, 218 + @as(f32, @floatFromInt(@import("resume.zig").count(w))) * 66),
         .bookmarks, .signature => 545,
