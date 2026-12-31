@@ -18,10 +18,6 @@ def add_licenses(licenses: Path) -> None:
     if sys.platform != "darwin":
         (http,) = packages.glob("http_zig-*")
         shutil.copyfile(http / "LICENSE", licenses / "http_zig-LICENSE")
-    if sys.platform == "win32":
-        share = Path(os.environ["VCPKG_ROOT"]) / "installed/x64-windows-static-md/share"
-        for port in ("curl", "sqlite3", "zlib"):
-            shutil.copyfile(share / port / "copyright", licenses / f"{port}-copyright")
 
 
 def package(prefix: Path, name: str) -> None:
@@ -34,7 +30,14 @@ def package(prefix: Path, name: str) -> None:
         for folder in ("licenses", "plugins"):
             relative = Path("share/kunaui") / folder
             shutil.copytree(prefix / relative, output / relative)
-        add_licenses(output / "share/kunaui/licenses")
+        licenses = output / "share/kunaui/licenses"
+        add_licenses(licenses)
+        arch = name.removeprefix("kunaui-windows-")
+        if arch not in ("x64", "arm64"):
+            raise ValueError(f"无法从 Windows 构建产物名称确定架构：{name}")
+        share = Path(os.environ["VCPKG_ROOT"]) / "installed" / f"{arch}-windows-static-md" / "share"
+        for port in ("curl", "sqlite3", "zlib"):
+            shutil.copyfile(share / port / "copyright", licenses / f"{port}-copyright")
         return
 
     if sys.platform == "darwin":

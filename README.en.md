@@ -29,6 +29,18 @@ The Linux binaries are built on Ubuntu 24.04 and need compatible GTK 3, libcurl,
 
 Artifacts expire, and older runs may have no downloads. If you can't find a suitable artifact, [build from source](#build-from-source). If Kunaui is already running, start with [your first analysis](#your-first-analysis).
 
+### Platform support
+
+| Feature | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| LLDB debugging | Yes | Yes | No |
+| Connect MCP to an open window (`--mcp-connect`) | Yes | No | No |
+| Open a file in a standalone MCP process (`--mcp`) | Yes | Yes | Yes |
+| Show resident memory (RSS) in the task center | Yes | No | No |
+| Edit ARM64 assembly | Requires `llvm-mc` | Requires `llvm-mc` | Requires `llvm-mc` |
+
+Prebuilt Windows binaries are available for x64 only. For a native ARM64 build, follow the Windows instructions under [Build from source](#build-from-source).
+
 ### Arch Linux and Arch Linux ARM
 
 Check the [pacman branch](https://github.com/kunaui/kunaui/tree/pacman) for your architecture (`x86_64` or `aarch64`). If it hasn't been published yet, [build from source](#build-from-source).
@@ -96,6 +108,8 @@ zig build
 
 Install the Visual C++ runtime for your architecture. If you use a custom dependency directory, set `-Dwindows-deps=absolute-path` to the absolute path of the installed vcpkg triplet directory.
 
+To run the full test suite (`zig build test`), make sure `llvm-mc` is on your `PATH`. If Windows denies permission to create symbolic links, only the symbolic link protection test is skipped. The other ARM64 patch export tests still run.
+
 </details>
 
 ## Your first analysis
@@ -161,7 +175,7 @@ Kunaui recognizes layouts from metadata versions 16–31 and 39. It can't yet ma
 <details>
 <summary><strong>Debug a process or export a patch</strong></summary>
 
-Debugging requires Python 3 and the LLDB Python bindings. Press `Ctrl+Shift+D` to launch a process, attach by PID, or connect to a remote debugging service. Use `Shift+F2` to toggle a breakpoint, `F9` to continue, `F12` to pause, `F7` to step into, `F8` to step over, and `Ctrl+F7` to step out.
+Debugging is available on Linux and macOS only and requires Python 3 and the LLDB Python bindings. Press `Ctrl+Shift+D` to launch a process, attach by PID, or connect to a remote debugging service. Use `Shift+F2` to toggle a breakpoint, `F9` to continue, `F12` to pause, `F7` to step into, `F8` to step over, and `Ctrl+F7` to step out.
 
 Editing ARM64 assembly requires `llvm-mc`. Select an instruction, press `Ctrl+Shift+E` to edit it, and press `Enter` to preview the encoding. **Apply** (应用) saves the edit to the current database automatically. To create a patched file, press `Ctrl+P` to open **Edit → Write patches to binary** (编辑 → 补丁写入二进制). Review the changes and choose a new filename. You may need to sign the exported copy again.
 
@@ -204,12 +218,25 @@ You can queue up to 6 waiting read-only tasks. The `.kdb` omits ordinary chat hi
 
 ## Connect an MCP client
 
-On Linux, open a project and press `Ctrl+Alt+Shift+M`. Keep **Read-only and navigation** (只读与跳转) selected, click **Start service** (开启服务), then **Copy client configuration** (复制客户端配置). Merge the configuration into your MCP client's settings. To allow edits, choose **Confirm each change** (逐次确认) so you can review each one at the bottom of the workspace.
+**Open a file independently (Windows, macOS, and Linux).** The client starts a separate process with `--mcp`. It opens the file read-only by default and sees only saved changes. You can leave the window service off. In this Windows example, replace both paths with absolute paths on your machine. Escape each backslash as `\\` in JSON.
+
+```json
+{
+  "mcpServers": {
+    "kunaui": {
+      "command": "C:\\Tools\\Kunaui\\bin\\kunaui.exe",
+      "args": ["--mcp", "C:\\Projects\\fields.kdb"]
+    }
+  }
+}
+```
+
+**Connect to an open window (Linux only).** Open a project and press `Ctrl+Alt+Shift+M`. Keep **Read-only and navigation** (只读与跳转) selected, click **Start service** (开启服务), then **Copy client configuration** (复制客户端配置). Merge the configuration into your MCP client's settings. To allow edits, choose **Confirm each change** (逐次确认) so you can review each one at the bottom of the workspace.
 
 The service is off by default and uses only a local socket. Any process running as the same operating system user can try to connect. Treat the connection name as public. Stopping the service disconnects clients. **Pause navigation** (暂停跳转) blocks only navigation. Clients retain their existing read and edit permissions.
 
 <details>
-<summary><strong>Client configuration, permissions, and selection sharing</strong></summary>
+<summary><strong>Linux window configuration, selection sharing, and permissions for both modes</strong></summary>
 
 Replace `command` with the absolute path to your local executable. The connection name `main` must match the name shown in the window.
 
@@ -226,7 +253,7 @@ Replace `command` with the absolute path to your local executable. The connectio
 
 Once connected, select disassembly or pseudocode, right-click, and choose **Share selection with AI** (向 AI 分享选区). `get_shared_selection` reads the last snapshot you explicitly shared. Moving the cursor leaves the snapshot unchanged. Clearing the shared selection or disconnecting removes it. Sharing a selection doesn't restrict what the client can already read.
 
-To let the client open a file independently, replace `args` with `["--mcp", "/absolute/path/to/project.kdb"]`. The standalone process can't see unsaved changes in the window. You can append one permission option after the filename.
+With `--mcp`, you can add one permission option after the file path in `args`, for example `["--mcp", "/absolute/path/to/project.kdb", "--allow-edits"]`.
 
 | Window permission | Standalone option | Allowed operations |
 | --- | --- | --- |

@@ -8,6 +8,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const delay = 5;
 const windows = @import("builtin").os.tag == .windows;
+const marker_permissions: Io.File.Permissions = if (windows) .default_file else .fromMode(0o600);
 
 // 锁文件不随 SQLite 快照的原子替换而改变。
 pub const status_limits: recovery_status.Limits = .{};
@@ -30,7 +31,7 @@ pub const Draft = struct {
         const cwd = Io.Dir.cwd();
         const file = try cwd.createFile(io, marker, .{
             .exclusive = true,
-            .permissions = if (windows) .default_file else .fromMode(0o600),
+            .permissions = marker_permissions,
             .lock = .exclusive,
             .lock_nonblocking = true,
         });
@@ -87,7 +88,7 @@ pub const Draft = struct {
         const cwd = Io.Dir.cwd();
         const removing = try deletingPath(a, d.marker);
         defer a.free(removing);
-        const tombstone = try cwd.createFile(io, removing, .{ .exclusive = true, .permissions = .fromMode(0o600) });
+        const tombstone = try cwd.createFile(io, removing, .{ .exclusive = true, .permissions = marker_permissions });
         tombstone.close(io);
         errdefer cwd.deleteFile(io, removing) catch {};
         d.lock.close(io);

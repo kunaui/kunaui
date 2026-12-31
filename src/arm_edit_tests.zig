@@ -56,7 +56,31 @@ fn save(src: patch.Source, patches: []const patch.Entry, path: []const u8) !void
     try job.finish();
 }
 
-test "ARM64 汇编 · Mach-O 按节换算文件偏移，拒绝覆盖、符号链接与不一致的原文件" {
+const macho_patch = patch.Entry{
+    .address = 0x100000560,
+    .offset = 0x560,
+    .before = .{ 0xff, 0x03, 0x01, 0xd1 },
+    .after = nop,
+    .text = "nop",
+};
+
+test "ARM64 汇编 · 拒绝向符号链接导出补丁" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.cwd().copyFile(macho, tmp.dir, "input", io, .{});
+    tmp.dir.symLink(io, "input", "input.new", .{}) catch |err| {
+        if (@import("builtin").os.tag == .windows and (err == error.PermissionDenied or err == error.AccessDenied))
+            return error.SkipZigTest;
+        return err;
+    };
+    const path = try tmp.dir.realPathFileAlloc(io, "input", a);
+    defer a.free(path);
+    const result = try std.mem.concat(a, u8, &.{ path, ".new" });
+    defer a.free(result);
+    try bad(error.PathAlreadyExists, save(try source(path), &.{macho_patch}, result));
+}
+
+test "ARM64 汇编 · Mach-O 按节换算文件偏移，拒绝覆盖与不一致的原文件" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try std.Io.Dir.cwd().copyFile(macho, tmp.dir, "input", io, .{});
@@ -65,21 +89,18 @@ test "ARM64 汇编 · Mach-O 按节换算文件偏移，拒绝覆盖、符号链
     var src = try source(path);
     const index = try scan.mapped(a, io, path);
     defer index.deinit();
-    const address = 0x100000560;
+    const address = macho_patch.address;
     const offset = try patch.fileOffset(&index, address, src.stamp.size);
-    try expect(offset == 0x560);
+    try expect(offset == macho_patch.offset);
     try bad(error.UnmappedInstruction, patch.fileOffset(&index, 0, src.stamp.size));
     try bad(error.UnalignedTarget, patch.fileOffset(&index, address + 1, src.stamp.size));
     try bad(error.UnmappedInstruction, patch.fileOffset(&index, address, offset + 3));
-    var entries = [_]patch.Entry{.{ .address = address, .before = .{ 0xff, 0x03, 0x01, 0xd1 }, .offset = offset, .after = nop, .text = "nop" }};
+    var entries = [_]patch.Entry{macho_patch};
     const p = &entries;
     const result = try std.mem.concat(a, u8, &.{ path, ".new" });
     defer a.free(result);
     try bad(error.PathAlreadyExists, save(src, p, path));
     try bad(error.InvalidDestination, save(src, p, "copy.kdb"));
-    try tmp.dir.symLink(io, "input", "input.new", .{});
-    try bad(error.PathAlreadyExists, save(src, p, result));
-    try tmp.dir.deleteFile(io, "input.new");
     src.digest[0] ^= 1;
     try bad(error.SourceChanged, save(src, p, result));
     src.digest[0] ^= 1;

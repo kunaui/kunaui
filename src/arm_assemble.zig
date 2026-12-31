@@ -92,6 +92,7 @@ pub fn assemble(a: mem.Allocator, io: Io, input: []const u8, pc: u64, diagnostic
     const line = try prepare(&buf, input, pc);
     var child = std.process.spawn(io, .{
         .argv = &.{ "llvm-mc", "-triple=aarch64", "-mattr=+v8.5a,+crypto", "-show-encoding" },
+        .create_no_window = true,
         .stdin = .pipe,
         .stdout = .pipe,
         .stderr = .pipe,

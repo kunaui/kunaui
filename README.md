@@ -29,6 +29,18 @@ Linux 包在 Ubuntu 24.04 上构建，需要兼容的系统库、GTK、libcurl �
 
 这些是持续集成构建。若尚无成功构建或下载已过期，可以选择其他成功记录或[从源码构建](#从源码构建)。
 
+### 各平台功能支持
+
+| 功能 | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| LLDB 调试 | 支持 | 支持 | 不支持 |
+| MCP 连接已打开的窗口（`--mcp-connect`） | 支持 | 不支持 | 不支持 |
+| MCP 独立打开文件（`--mcp`） | 支持 | 支持 | 支持 |
+| 任务中心显示进程常驻内存（RSS） | 支持 | 不支持 | 不支持 |
+| ARM64 汇编编辑 | 需要 `llvm-mc` | 需要 `llvm-mc` | 需要 `llvm-mc` |
+
+Windows 目前只提供 x64 预编译包。如需原生 ARM64 版本，请按[从源码构建](#从源码构建)中的 Windows 说明操作。
+
 ### Arch Linux 和 Arch Linux ARM
 
 请先确认 [pacman 分支](https://github.com/kunaui/kunaui/tree/pacman) 已发布你的架构（`x86_64` 或 `aarch64`）。若尚未发布，可[从源码构建](#从源码构建)。
@@ -96,6 +108,8 @@ zig build
 
 运行时需要对应架构的 Visual C++ 运行库。自定义依赖目录可通过 `-Dwindows-deps=绝对路径` 指向 vcpkg 已安装的三元组目录。
 
+运行完整测试（`zig build test`）时，请确保能从 `PATH` 找到 `llvm-mc`。如果 Windows 拒绝创建符号链接，测试会跳过符号链接保护用例，其余 ARM64 补丁导出测试仍会运行。
+
 </details>
 
 ## 第一次分析
@@ -160,7 +174,7 @@ zig build
 <details>
 <summary><strong>调试进程或导出补丁</strong></summary>
 
-调试需要 Python 3 和 LLDB 的 Python 绑定。按 `Ctrl+Shift+D` 选择启动进程、附加 PID 或连接远程调试服务。`Shift+F2` 切换断点，`F9` 继续，`F12` 暂停，`F7` 单步进入，`F8` 单步越过，`Ctrl+F7` 步出。
+调试仅支持 Linux 和 macOS，需要 Python 3 和 LLDB 的 Python 绑定。按 `Ctrl+Shift+D` 选择启动进程、附加 PID 或连接远程调试服务。`Shift+F2` 切换断点，`F9` 继续，`F12` 暂停，`F7` 单步进入，`F8` 单步越过，`Ctrl+F7` 步出。
 
 ARM64 汇编编辑需要 `llvm-mc`。选中指令后按 `Ctrl+Shift+E` 编辑，按 `Enter` 预览编码。「应用」会自动保存到当前数据库。要生成修改后的文件，按 `Ctrl+P` 打开「编辑 → 补丁写入二进制」，核对改动后指定新文件名。导出的副本可能需要重新签名。
 
@@ -203,12 +217,25 @@ Agent 默认关闭，开启后默认只读。可逐项检查、编辑或跳过�
 
 ## 连接 MCP 客户端
 
-在 Linux 上打开项目，按 `Ctrl+Alt+Shift+M`，保留「只读与跳转」，点「开启服务」，再点「复制客户端配置」。将配置合并到你的 MCP 客户端。需要允许编辑时，建议选择「逐次确认」，在工作区底部核对每次修改。
+**独立打开文件（Windows、macOS 和 Linux）**。客户端用 `--mcp` 启动独立进程，默认只读，只能看到已保存的内容。无需在窗口中开启服务。以下是 Windows 配置示例，请把两个路径换成本机的绝对路径。JSON 中的反斜杠要写成 `\\`。
+
+```json
+{
+  "mcpServers": {
+    "kunaui": {
+      "command": "C:\\Tools\\Kunaui\\bin\\kunaui.exe",
+      "args": ["--mcp", "C:\\Projects\\fields.kdb"]
+    }
+  }
+}
+```
+
+**连接已打开的窗口（仅 Linux）**。打开项目，按 `Ctrl+Alt+Shift+M`，保留「只读与跳转」，点「开启服务」，再点「复制客户端配置」。将配置合并到你的 MCP 客户端。需要允许编辑时，建议选择「逐次确认」，在工作区底部核对每次修改。
 
 服务默认关闭，仅使用本机套接字。同一系统用户下的进程都能尝试连接，连接名不能当作密码。停止服务会断开客户端。「暂停跳转」只阻止导航，客户端仍可按授权读取或编辑。
 
 <details>
-<summary><strong>客户端配置、权限和选区分享</strong></summary>
+<summary><strong>Linux 窗口连接示例、选区分享和两种模式的权限</strong></summary>
 
 将 `command` 换成本机可执行文件的绝对路径。`main` 应与窗口中的连接名一致。
 
@@ -225,7 +252,7 @@ Agent 默认关闭，开启后默认只读。可逐项检查、编辑或跳过�
 
 连接后，选中反汇编或伪代码，右键选择「向 AI 分享选区」。`get_shared_selection` 读取最近一次主动分享的快照。移动光标不会更新快照，清除分享或断开连接会移除快照。分享选区不会限制客户端原有的读取范围。
 
-要让客户端独立打开文件，将 `args` 换为 `["--mcp", "/absolute/path/to/project.kdb"]`。独立进程看不到窗口中未保存的改动。在文件名后可追加一个权限选项。
+使用 `--mcp` 时，可在 `args` 的文件路径后追加一个权限选项，例如 `["--mcp", "/absolute/path/to/project.kdb", "--allow-edits"]`。
 
 | 窗口权限 | 独立进程选项 | 允许的操作 |
 | --- | --- | --- |
