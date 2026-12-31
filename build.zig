@@ -91,18 +91,13 @@ pub fn build(b: *std.Build) !void {
     const sdk = if (os == .macos) macSdk(b, &target.result) orelse
         return unavailable(b, "Install the macOS SDK and Xcode Command Line Tools with xcode-select --install.") else null;
 
-    // 应用和离屏测试共用同一组头文件与静态库。
-    const header = b.addWriteFiles().add("chat_curl.h", "#include <curl/curl.h>\n#undef curl_easy_setopt\n#undef curl_easy_getinfo\n");
-    const translate = b.addTranslateC(.{ .root_source_file = header, .target = target, .optimize = optimize });
-    if (windows) |libs| {
-        translate.addIncludePath(libs.root.path(b, "include"));
-        translate.defineCMacro("CURL_STATICLIB", "1");
-    } else if (sdk) |root| {
-        translate.addAfterIncludePath(root.path(b, "usr/include"));
-    } else {
-        translate.linkSystemLibrary("curl", .{});
-    }
-    const curl = translate.createModule();
+    // 应用和离屏测试共用 libcurl 的 C ABI，避免翻译 Windows SDK 头文件。
+    const curl = b.createModule(.{
+        .root_source_file = b.path("src/curl.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
     if (windows) |libs| {
         curl.addObjectFile(libs.root.path(b, "lib/libcurl.lib"));
         curl.addObjectFile(libs.root.path(b, "lib/sqlite3.lib"));
@@ -122,6 +117,7 @@ pub fn build(b: *std.Build) !void {
         curl.linkSystemLibrary("curl", .{ .use_pkg_config = .no });
         curl.linkSystemLibrary("sqlite3", .{ .use_pkg_config = .no });
     } else {
+        curl.linkSystemLibrary("curl", .{});
         curl.linkSystemLibrary("sqlite3", .{});
     }
     root_module.addImport("curl", curl);
@@ -178,10 +174,10 @@ fn windowsLibraries(b: *std.Build, arch: std.Target.Cpu.Arch) ?WindowsLibraries 
     if (!std.Io.Dir.path.isAbsolute(path)) return null;
     const dir = std.Io.Dir.openDirAbsolute(b.graph.io, path, .{}) catch return null;
     defer dir.close(b.graph.io);
-    for ([_][]const u8{ "include/curl/curl.h", "lib/libcurl.lib", "lib/sqlite3.lib" }) |file|
+    for ([_][]const u8{ "lib/libcurl.lib", "lib/sqlite3.lib" }) |file|
         dir.access(b.graph.io, file, .{}) catch return null;
     const root: std.Build.LazyPath = .{ .cwd_relative = path };
-    for ([_][]const u8{ "lib/libzs.lib", "lib/zlib.lib", "lib/zlibstatic.lib" }) |file| {
+    for ([_][]const u8{ "lib/zs.lib", "lib/libzs.lib", "lib/zlib.lib", "lib/zlibstatic.lib" }) |file| {
         dir.access(b.graph.io, file, .{}) catch continue;
         return .{ .root = root, .zlib = root.path(b, file) };
     }

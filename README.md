@@ -29,6 +29,19 @@ Linux 包在 Ubuntu 24.04 上构建，需要兼容的系统库、GTK、libcurl �
 
 这些是持续集成构建。若尚无成功构建或下载已过期，可以选择其他成功记录或[从源码构建](#从源码构建)。
 
+### Arch Linux 和 Arch Linux ARM
+
+请先确认 [pacman 分支](https://github.com/kunaui/kunaui/tree/pacman) 已发布你的架构（`x86_64` 或 `aarch64`）。若尚未发布，可[从源码构建](#从源码构建)。
+
+```sh
+curl -fL https://raw.githubusercontent.com/kunaui/kunaui/pacman/install.sh -o kunaui-install.sh
+less kunaui-install.sh
+bash kunaui-install.sh --fingerprint
+sudo bash kunaui-install.sh
+```
+
+首次安装前，请通过独立渠道向维护者核对指纹。脚本验证数据库签名，确认后会在系统范围信任该密钥，将 `[kunaui]` 写入 `/etc/pacman.conf`，并执行 `pacman -Syu --needed kunaui/kunaui`，同时升级系统。以后用 `sudo pacman -Syu` 更新。`sudo bash kunaui-install.sh --remove` 移除软件源及专用密钥，保留已安装的程序。
+
 ### 从源码构建
 
 准备 **Zig 0.17.1**、**Rust 1.90 或更新版本**、Cargo 和 Git。首次构建需要联网下载依赖。仓库已包含 Kuna 引擎和处理器规格，无需单独安装 Kuna 或 `nui`。

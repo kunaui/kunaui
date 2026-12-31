@@ -29,6 +29,19 @@ The Linux binaries are built on Ubuntu 24.04 and need compatible GTK 3, libcurl,
 
 Artifacts expire, and older runs may have no downloads. If you can't find a suitable artifact, [build from source](#build-from-source). If Kunaui is already running, start with [your first analysis](#your-first-analysis).
 
+### Arch Linux and Arch Linux ARM
+
+Check the [pacman branch](https://github.com/kunaui/kunaui/tree/pacman) for your architecture (`x86_64` or `aarch64`). If it hasn't been published yet, [build from source](#build-from-source).
+
+```sh
+curl -fL https://raw.githubusercontent.com/kunaui/kunaui/pacman/install.sh -o kunaui-install.sh
+less kunaui-install.sh
+bash kunaui-install.sh --fingerprint
+sudo bash kunaui-install.sh
+```
+
+Verify the fingerprint with the maintainer through an independent channel. The installer checks the database signature. On confirmation it trusts the key system-wide, adds `[kunaui]` to `/etc/pacman.conf`, and runs `pacman -Syu --needed kunaui/kunaui`, including a full system upgrade. Update with `sudo pacman -Syu`. To remove the repository and its dedicated key while keeping the app, run `sudo bash kunaui-install.sh --remove`.
+
 ### Build from source
 
 Install **Zig 0.17.1**, **Rust 1.90 or later**, Cargo, and Git. The first build needs an internet connection to download dependencies. The repository includes the Kuna engine and processor specifications. You don't need to install Kuna or `nui` separately.
