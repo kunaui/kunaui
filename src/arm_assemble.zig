@@ -1,6 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 const mem = std.mem;
+const tools = @import("tool_discovery.zig");
 
 pub const max_input = 256;
 pub const Bytes = [4]u8;
@@ -90,8 +91,14 @@ pub fn assemble(a: mem.Allocator, io: Io, input: []const u8, pc: u64, diagnostic
     diagnostic.len = 0;
     var buf: [max_input + 32]u8 = undefined;
     const line = try prepare(&buf, input, pc);
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const llvm_mc = tools.executable(io, arena.allocator(), "llvm-mc", "KUNA_LLVM_MC") catch |err| switch (err) {
+        error.InvalidAbsolutePath, error.ToolNotFound => return error.NoAssembler,
+        else => return err,
+    };
     var child = std.process.spawn(io, .{
-        .argv = &.{ "llvm-mc", "-triple=aarch64", "-mattr=+v8.5a,+crypto", "-show-encoding" },
+        .argv = &.{ llvm_mc, "-triple=aarch64", "-mattr=+v8.5a,+crypto", "-show-encoding" },
         .create_no_window = true,
         .stdin = .pipe,
         .stdout = .pipe,

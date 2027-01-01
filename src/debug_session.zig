@@ -6,6 +6,7 @@ const os = @import("builtin").os.tag;
 pub const supported = os == .linux or os == .macos or os == .windows;
 const c = std.c;
 const Allocator = std.mem.Allocator;
+const tools = @import("tool_discovery.zig");
 pub const Phase = enum { idle, connecting, stopped, running, closed, failed };
 pub const RequestKind = enum { remote, launch, attach, reconnect };
 pub const Request = struct {
@@ -15,6 +16,7 @@ pub const Request = struct {
     cwd: []const u8 = "",
     pid: ?u64 = null,
     endpoint: []const u8 = "",
+    slice: ?@import("macho_slice.zig").Arch = null,
 };
 pub const LifecycleEvent = enum { begin, reconnect, running, stopped, closed, failed };
 
@@ -111,7 +113,8 @@ fn startLink(io: std.Io, request: Request) !Link {
     const n = try std.process.executablePath(io, &buf);
     var pid_buf: [24]u8 = undefined;
     const pid = if (request.pid) |value| try std.fmt.bufPrint(&pid_buf, "{d}", .{value}) else "";
-    const args = [_][]const u8{ buf[0..n], @tagName(request.kind), request.path, request.args, request.cwd, pid, request.endpoint };
+    const arch = if (request.slice) |slice| @tagName(slice) else "";
+    const args = [_][]const u8{ buf[0..n], @tagName(request.kind), request.path, request.args, request.cwd, pid, request.endpoint, arch };
     return Link.start(io, @embedFile("lldb_bridge.py"), args);
 }
 
@@ -120,7 +123,7 @@ const SocketLink = struct {
     fd: c_int,
     io: std.Io,
 
-    fn start(io: std.Io, script: []const u8, args: [7][]const u8) !SocketLink {
+    fn start(io: std.Io, script: []const u8, args: [8][]const u8) !SocketLink {
         var sockets: [2]c_int = undefined;
         const flags = if (os == .macos) c.SOCK.STREAM else c.SOCK.STREAM | c.SOCK.CLOEXEC;
         if (c.socketpair(c.AF.UNIX, flags, 0, &sockets) != 0) return error.SocketPair;
@@ -130,7 +133,14 @@ const SocketLink = struct {
         if (os == .macos) for (sockets) |fd| {
             if (c.fcntl(fd, c.F.SETFD, @as(c_int, c.FD_CLOEXEC)) < 0) return error.SocketPair;
         };
-        const argv = [_][]const u8{ "python3", "-I", "-u", "-c", script } ++ args;
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const python = tools.executable(io, arena.allocator(), "python3", "KUNA_PYTHON") catch |err| switch (err) {
+            error.InvalidAbsolutePath => return error.InvalidPythonPath,
+            error.ToolNotFound => return error.PythonNotFound,
+            else => return err,
+        };
+        const argv = [_][]const u8{ python, "-I", "-u", "-c", script } ++ args;
         const child = try std.process.spawn(io, .{
             .argv = &argv,
             .stdin = .{ .file = .{ .handle = sockets[1], .flags = .{ .nonblocking = false } } },
@@ -252,7 +262,8 @@ pub const Session = struct {
             "";
         if (s.target_path.text().len == 0) s.target_path.set(w.inventory.?.request.path);
         const pid_value = if (s.request_kind == .attach) parsePid(s.pid.text()) catch return s.status.set("请填写有效的 PID。") else null;
-        const request_value = s.request(remote, pid_value);
+        var request_value = s.request(remote, pid_value);
+        request_value.slice = w.inventory.?.request.slice;
         validateRequest(request_value) catch |err| return s.status.set(switch (err) {
             error.MissingTarget => "请填写目标文件路径。",
             error.UnsafeArguments => "参数只允许作为纯文本传递，不能包含 shell 控制符。",
@@ -265,7 +276,7 @@ pub const Session = struct {
                 error.PythonNotFound, error.InvalidPythonPath, error.FileNotFound => "找不到 Python 3，请将 python.exe 加入 PATH，或将 KUNA_PYTHON 设为解释器的绝对路径。",
                 else => ctx.print("无法启动调试桥接进程 · {s}", .{@errorName(err)}),
             });
-            return s.status.set(ctx.print("启动失败 · {s} · 需要 Python 3 和 LLDB", .{@errorName(err)}));
+            return s.status.set(ctx.print("启动失败 · {s} · 请检查 KUNA_PYTHON、KUNA_LLDB_PYTHON，或安装 Xcode LLDB", .{@errorName(err)}));
         };
         s.phase = .connecting;
         s.status.clear();

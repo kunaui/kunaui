@@ -180,6 +180,7 @@ pub const Request = struct {
     stamp: ?Stamp = null,
     edits: []const source.Edit = &.{},
     extent: ?u64 = null,
+    slice: ?@import("macho_slice.zig").Arch = null,
 };
 
 // 重编译后内存地址可复用，游标只认原来那一版。

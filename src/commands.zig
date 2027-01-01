@@ -185,7 +185,7 @@ pub fn binding(action: Action) Binding {
 
 pub fn pressed(c: *ui.Context, b: Binding) bool {
     if (c.shortcut(b.key)) return true;
-    if (c.input.ctrl != b.key.ctrl or c.input.alt != b.key.alt or c.input.shift != b.key.shift) return false;
+    if (c.input.cmd != b.key.cmd or c.input.ctrl != b.key.ctrl or c.input.alt != b.key.alt or c.input.shift != b.key.shift) return false;
     if (b.physical != null and c.input.key == b.physical) {
         c.input.key = null;
     } else if (c.input.chars.len == 1 and (std.ascii.toLower(c.input.chars[0]) == b.key.key or (b.key.shift and b.key.key == ';' and c.input.chars[0] == ':'))) {
@@ -306,8 +306,8 @@ pub fn handle(w: *Workspace, c: *ui.Context) void {
 
 pub fn whileEditing(b: Binding) bool {
     if (b.key.key == S.escape or b.key.key >= S.f(1)) return true;
-    if (b.key.ctrl and !b.key.shift and !b.key.alt and b.key.key < 128 and std.mem.findScalar(u8, "acvxzy", @intCast(b.key.key)) != null) return false;
-    return b.key.ctrl;
+    if ((b.key.cmd or b.key.ctrl) and !b.key.shift and !b.key.alt and b.key.key < 128 and std.mem.findScalar(u8, "acvxzy", @intCast(b.key.key)) != null) return false;
+    return b.key.cmd or b.key.ctrl;
 }
 
 pub fn execute(w: *Workspace, c: *ui.Context, action: Action) void {

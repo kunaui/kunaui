@@ -35,7 +35,7 @@ pub fn dismiss(w: *workspace.Workspace, c: *@import("nanoui").ui.Context) void {
     w.rename_target = null;
     if (w.dialog == .export_output) w.output.exporter.close(w.engine.gpa);
     if (w.bounds.running or (w.types.batch != null and w.dialog != .mcp) or ((w.dialog == .find or w.dialog == .paths or w.dialog == .switches or w.dialog == .abi_evidence or w.dialog == .lifetime or w.dialog == .pcode or w.dialog == .indirect or w.dialog == .memory or w.dialog == .structures or w.dialog == .names or w.dialog == .pointer_guess or w.dialog == .offset_view or w.dialog == .make_function or w.dialog == .make_code or w.dialog == .define_data or w.dialog == .vtables or w.dialog == .objc) and w.loading != null and w.find_attempted.contains(w.loading.?))) w.cancel();
-    if (w.dialog == .help) w.keys.recording = null;
+    if (w.dialog == .help) w.keys.cancelRecording();
     w.dialog = null;
     c.focusId(0);
     c.changed = true;

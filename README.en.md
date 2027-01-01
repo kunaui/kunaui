@@ -26,7 +26,7 @@ Disassembly, decompilation, and cross-reference analysis all run locally. You ca
 | Windows x64 | `kunaui-windows-x64` | Run `bin/kunaui.exe` directly from the extracted folder |
 | Windows ARM64 | `kunaui-windows-arm64` | Run `bin/kunaui.exe` directly from the extracted folder |
 
-The Linux binaries are built on Ubuntu 24.04 and need compatible GTK 3, libcurl, and SQLite runtime libraries. Install the Microsoft Visual C++ Redistributable that matches your Windows package. The universal Mac app requires macOS 13 or later. It has no Developer ID signature or notarization, so macOS may block it from opening.
+The Linux binaries are built on Ubuntu 24.04 and need compatible GTK 3, libcurl, and SQLite runtime libraries. Install the Microsoft Visual C++ Redistributable that matches your Windows package. The universal Mac app requires macOS 13 or later. CI runs native tests on an Intel macOS runner, then cross-compiles the Apple silicon slice and merges Universal 2. Normal builds use only an ad hoc signature, with no Developer ID signature or notarization, so macOS may block them from opening. On macOS with an Apple certificate and an authenticated `asc`, run `python3 build-support/notarize-macos.py Kunaui.app --identity "Developer ID Application: ..." --notarize` to sign, notarize, and staple the app.
 
 Artifacts expire, and older runs may have no downloads. If you can't find a suitable artifact, [build from source](#build-from-source). If Kunaui is already running, start with [your first analysis](#your-first-analysis).
 

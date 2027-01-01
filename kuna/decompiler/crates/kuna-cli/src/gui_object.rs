@@ -54,7 +54,13 @@ impl<'a> Item<'a> {
         } else {
             format!("{} · {kind}", String::from_utf8_lossy(library))
         };
-        Self { name, address, size, detail, code: false }
+        Self {
+            name,
+            address,
+            size,
+            detail,
+            code: false,
+        }
     }
 }
 
@@ -100,6 +106,9 @@ struct Sections<'a> {
 
 impl<'a> Sections<'a> {
     fn new(file: &File<'a>) -> Self {
+        Self::new_at(file, 0)
+    }
+    fn new_at(file: &File<'a>, file_offset: u64) -> Self {
         // 可重定位文件沿用加载器的节布局，保留原符号的未定义状态。
         let layout = format::detect(file)
             .ok()
@@ -170,7 +179,10 @@ impl<'a> Sections<'a> {
                     .get(&index)
                     .map_or((None, section.size()), |&(base, size)| (Some(base), size))
             } else {
-                ((mapped && section.size() != 0).then_some(va), section.size())
+                (
+                    (mapped && section.size() != 0).then_some(va),
+                    section.size(),
+                )
             };
             if let Some(base) = address {
                 by_address.push((base, rows.len()));
@@ -200,7 +212,7 @@ impl<'a> Sections<'a> {
             }
             if let Some((offset, _)) = section.file_range() {
                 use std::fmt::Write;
-                let _ = write!(detail, " · file 0x{offset:x}");
+                let _ = write!(detail, " · file 0x{:x}", file_offset + offset);
             }
             rows.push(Section {
                 row: Item {
@@ -222,14 +234,14 @@ impl<'a> Sections<'a> {
             synthetic: layout.is_some(),
         }
     }
-
     fn at(&self, address: u64, size: u64) -> Option<&Section<'a>> {
-        let end = self.by_address.partition_point(|&(base, _)| base <= address);
+        let end = self
+            .by_address
+            .partition_point(|&(base, _)| base <= address);
         let (_, i) = self.by_address[..end].last()?;
         let section = &self.rows[*i];
         section.contains(address, size).then_some(section)
     }
-
     fn export(&self, name: Cow<'a, str>, va: Option<u64>) -> Item<'a> {
         let section = va.and_then(|addr| self.at(addr, 1));
         let detail = section.map_or_else(
@@ -532,7 +544,9 @@ pub(crate) fn ranges(path: &str) -> Result<(), String> {
         let raw = file
             .section_by_index(object::SectionIndex(section.index))
             .map_err(|e| e.to_string())?;
-        let Some((start, length)) = raw.file_range() else { continue };
+        let Some((start, length)) = raw.file_range() else {
+            continue;
+        };
         let size = length.min(section.row.size);
         let address = section.row.address.unwrap();
         if size == 0
@@ -553,10 +567,11 @@ pub(crate) fn ranges(path: &str) -> Result<(), String> {
 }
 
 pub(crate) fn run(path: &str) -> Result<(), String> {
-    let bytes = crate::image::image_bytes(path, macho_fat::slice_pref(None, None))?;
+    let pref = macho_fat::slice_pref(None, None);
+    let bytes = crate::image::image_bytes(path, pref)?;
     let file = kuna_analysis::loadimage_object::parse_object(&bytes)
         .map_err(|e| format!("{path}: {e}"))?;
-    let sections = Sections::new(&file);
+    let sections = Sections::new_at(&file, crate::image::slice_offset(path, pref));
     let mut out = Inventory {
         format: format!("{:?}", file.format()),
         arch: format!("{:?}", file.architecture()),

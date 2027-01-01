@@ -65,7 +65,7 @@ pub const State = struct {
         w.tasks.tick(w, c);
         w.db_diff.sync(w, c);
         w.debugger.sync(w, c, s.exit.phase != .idle);
-        if (s.preferences.native == null and w.dialog != .help) w.keys.recording = null;
+        if (s.preferences.native == null and w.dialog != .help) w.keys.cancelRecording();
         if (s.exit.phase != .idle or w.menu != null or w.dialog != null or w.database != null) s.bar.current = null;
         const recording = w.dialog == .help and w.keys.recording != null and s.exit.phase == .idle;
         const inline_note = @import("asm_comment.zig");

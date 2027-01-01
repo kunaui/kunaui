@@ -285,6 +285,7 @@ pub const Cache = struct {
             if (slot.disk != null) continue;
             slot.page.request.path = req.path;
             slot.page.request.stamp = req.stamp;
+            slot.page.request.slice = req.slice;
         }
     }
 

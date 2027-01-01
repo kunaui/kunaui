@@ -92,7 +92,7 @@ jobs:
         run: zig build -Doptimize=ReleaseSmall -Dcpu=baseline ${{ env.ZIG_ARGS }} --summary all
 
       - &test-desktop
-        name: 离屏测试 IL2CPP、分屏行标记、调试、MCP 和任务中心
+        name: 离屏测试 IL2CPP、分屏行标记、调试、MCP、任务中心和 macOS 路径
         env:
           CARGO_NET_OFFLINE: 'true'
         run: >-
@@ -102,7 +102,7 @@ jobs:
           -Dtest-filter=mcp_tests -Dtest-filter=mcp_relay_tests -Dtest-filter=mcp_windows_tests -Dtest-filter=mcp_macos
           -Dtest-filter=mcp_live_tests -Dtest-filter=mcp_approval_tests -Dtest-filter=mcp_activity_tests
           -Dtest-filter=mcp_selection_tests -Dtest-filter=mcp_approval_ui_tests
-          -Dtest-filter=task_center_tests -Dtest-filter=task_memory --summary all
+          -Dtest-filter=task_center_tests -Dtest-filter=task_memory -Dtest-filter=macOS --summary all
 
       - &check-desktop
         name: 检查安装包和离屏截图

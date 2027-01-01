@@ -65,11 +65,11 @@ const Range = struct {
 
 pub const Index = std.json.Parsed([]const Range);
 
-pub fn mapped(a: Allocator, io: Io, path: []const u8) !Index {
+pub fn mapped(a: Allocator, io: Io, path: []const u8, slice: ?@import("macho_slice.zig").Arch) !Index {
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;
     const exe = if (@import("builtin").is_test) @import("config").worker else buf[0..try std.process.executablePath(io, &buf)];
     const argv = [_][]const u8{ exe, "--kuna-worker", "gui-ranges", path };
-    const result = try @import("worker_process.zig").run(a, io, &argv, 16 * 1024 * 1024, 16384, 60);
+    const result = try @import("worker_process.zig").run(a, io, &argv, 16 * 1024 * 1024, 16384, 60, slice);
     defer a.free(result.stdout);
     defer a.free(result.stderr);
     if (!result.term.success()) return error.NoMappedRanges;
@@ -144,7 +144,7 @@ pub const Job = struct {
         if (job.scope == .mapped) {
             if (!std.meta.eql(try kuna.Stamp.read(job.io, req.path), req.stamp.?)) return error.SourceChanged;
             if (job.ranges.len == 0) {
-                job.index = try mapped(job.arena.child_allocator, job.io, req.path);
+                job.index = try mapped(job.arena.child_allocator, job.io, req.path, req.slice);
                 job.ranges = job.index.?.value;
             }
             if (job.ranges.len == 0) return error.NoMappedRanges;

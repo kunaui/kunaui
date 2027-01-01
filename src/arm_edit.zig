@@ -105,7 +105,7 @@ pub const State = struct {
 
 fn message(err: anyerror) []const u8 {
     return switch (err) {
-        error.NoAssembler => "未找到 llvm-mc，请安装 LLVM 并检查 PATH。",
+        error.NoAssembler => "未找到 llvm-mc，请安装 LLVM，或将 KUNA_LLVM_MC 设为绝对路径。Finder 启动时也会检查 Homebrew LLVM。",
         error.InvalidInstruction => "请输入一条 ARM64 指令，不支持标签、注释和汇编指令以外的语句。",
         error.InstructionTooLong => "指令最多 256 字节。",
         error.InvalidTarget => "请用数字填写目标虚拟地址，例如 b 0x100004000。",

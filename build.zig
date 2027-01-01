@@ -22,6 +22,8 @@ pub fn build(b: *std.Build) !void {
     });
     const nanoui = nanoui_dep.module("nanoui");
     if (os == .linux and !target.result.abi.isAndroid()) try patchGtkScroll(b, nanoui_dep, nanoui);
+    // portable 的 CPU 渲染器也会读回应用传入的 MTLTexture。
+    if (os == .macos) try patchMetalReadback(b, nanoui_dep, nanoui);
     const kuna_root: std.Build.LazyPath = if (b.option([]const u8, "kuna-root", "Override bundled Kuna sources (absolute path)")) |path|
         .{ .cwd_relative = path }
     else
@@ -279,6 +281,81 @@ fn installDesktop(b: *std.Build, exe: *std.Build.Step.Compile) void {
         install.dependOn(&b.addInstallFile(plist, contents ++ "Info.plist").step);
         b.installFile("src/icons/kunaui.icns", contents ++ "Resources/kunaui.icns");
     }
+}
+
+// nanoui 0.16 强制使用 Intel 和 AMD GPU 不支持的 shared 纹理。
+// 让 Metal 选择默认存储模式，托管纹理读回前先同步到 CPU。
+fn patchMetalReadback(b: *std.Build, dep: *std.Build.Dependency, module: *std.Build.Module) !void {
+    const shared =
+        \\        objc.msg(void, desc, "setStorageMode:", .{@as(objc.NSUInteger, 0)});
+    ;
+    const offscreen =
+        \\    objc.msg(void, desc, "setStorageMode:", .{@as(objc.NSUInteger, 0)}); // shared
+        \\    const texture = objc.msg(objc.Object, self.device, "newTextureWithDescriptor:", .{desc});
+    ;
+    const allocate =
+        \\    const texture = objc.msg(?objc.Object, self.device, "newTextureWithDescriptor:", .{desc}) orelse return error.MetalTextureCreationFailed;
+    ;
+    const encode =
+        \\    const cmd = self.encode(texture, buffer, instances, atlas, size, clear, &held);
+    ;
+    const sync =
+        \\    if (objc.msg(objc.NSUInteger, texture, "storageMode", .{}) == 1) { // MTLStorageModeManaged
+        \\        const blit = objc.msg(objc.Object, cmd, "blitCommandEncoder", .{});
+        \\        objc.msg(void, blit, "synchronizeResource:", .{texture});
+        \\        objc.msg(void, blit, "endEncoding", .{});
+        \\    }
+    ;
+    // 复用 readBack 的 blit 编码器，在复制完成后同步目标纹理。
+    const copy =
+        \\        objc.msg(void, blit, "copyFromTexture:toTexture:", .{ tex, staging.? });
+    ;
+    const sync_staging =
+        \\        if (objc.msg(objc.NSUInteger, staging.?, "storageMode", .{}) == 1)
+        \\            objc.msg(void, blit, "synchronizeResource:", .{staging.?});
+    ;
+    const patches = .{
+        .{ "metal_offscreen.zig", .{
+            .{ offscreen, allocate, 2 },
+            .{ encode, encode ++ "\n" ++ sync, 2 },
+        } },
+        .{ "metal_app.zig", .{
+            .{ shared ++ "\n", "", 1 },
+            .{ copy, copy ++ "\n" ++ sync_staging, 1 },
+        } },
+        .{ "metal_texture.zig", .{.{ shared ++ "\n", "", 1 }} },
+    };
+    const files = b.addWriteFiles();
+    const io = b.graph.io;
+    const dir = try dep.builder.root.openDir(io, "src/ui", .{});
+    defer dir.close(io);
+    var excluded: [patches.len][]const u8 = undefined;
+    inline for (patches, 0..) |patch, i| {
+        excluded[i] = "ui/" ++ patch[0];
+        const path = "src/ui/" ++ patch[0];
+        b.dependOnFileContents(dep.path(path));
+        var source = try dir.readFileAlloc(io, patch[0], b.allocator, .unlimited);
+        inline for (patch[1]) |replacement| {
+            const before, const after, const expected = replacement;
+            const count = std.mem.count(u8, source, before);
+            if (count != expected) {
+                std.debug.print("{s}: expected {d} matches, found {d} for `{s}`\n", .{ path, expected, count, before });
+                return error.NanouiMetalReadbackChanged;
+            }
+            source = try std.mem.replaceOwned(u8, b.allocator, source, before, after);
+        }
+        _ = files.add(path, source);
+    }
+    const src = files.addCopyDirectory(dep.path("src"), "src", .{ .exclude_extensions = &excluded });
+    module.root_source_file = src.path(b, "nanoui.zig");
+    // 应用通过静态运行库截图，ui.Tester 则直接使用 nanoui 模块。
+    for (module.link_objects.items) |obj| {
+        if (obj == .other_step and std.mem.eql(u8, obj.other_step.name, "nanoui-rt")) {
+            obj.other_step.root_module.root_source_file = src.path(b, "rt.zig");
+            return;
+        }
+    }
+    return error.NanouiRuntimeMissing;
 }
 
 // nanoui 0.16 的 GTK 回调丢弃横向增量。仅在构建缓存里替换这两个回调。

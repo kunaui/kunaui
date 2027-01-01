@@ -5,6 +5,7 @@ const ui = nanoui.ui;
 const State = @import("app.zig").State;
 const Group = @import("windows.zig").Group;
 const finish = @import("test_support.zig").finish;
+const project = @import("project.zig");
 const a = std.testing.allocator;
 const io = std.testing.io;
 const expect = std.testing.expect;
@@ -73,6 +74,36 @@ test "独立窗口保留各自的标签、导航和未保存标注，共享最�
     right.open(alias);
     try finish(second, &two);
     try expect(right.current.address == 0x1000 and right.note().marked and right.tabs.len == 1);
+}
+
+test "macOS 卷按真实大小写规则识别已有和未创建目标" {
+    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(dir);
+    const existing = try std.fs.path.join(a, &.{ dir, "Thing.kdb" });
+    defer a.free(existing);
+    const lower = try std.fs.path.join(a, &.{ dir, "thing.kdb" });
+    defer a.free(lower);
+    try tmp.dir.writeFile(io, .{ .sub_path = "Thing.kdb", .data = "database" });
+    const lower_exists = std.Io.Dir.cwd().statFile(io, lower, .{}) catch null;
+    try expect(project.sameTarget(io, existing, existing));
+    try expect(project.sameTarget(io, existing, lower) == (lower_exists != null));
+    const existing_alias = try std.fs.path.join(a, &.{ dir, "./Thing.kdb" });
+    defer a.free(existing_alias);
+    try expect(project.sameTarget(io, existing, existing_alias));
+    try tmp.dir.symLink(io, "Thing.kdb", "thing-alias.kdb", .{});
+    const symlink_alias = try std.fs.path.join(a, &.{ dir, "thing-alias.kdb" });
+    defer a.free(symlink_alias);
+    try expect(project.sameTarget(io, existing, symlink_alias));
+
+    const future = try std.fs.path.join(a, &.{ dir, "Future.kdb" });
+    defer a.free(future);
+    const future_lower = try std.fs.path.join(a, &.{ dir, "future.kdb" });
+    defer a.free(future_lower);
+    try expect(project.sameTarget(io, future, future));
+    try expect(project.sameTarget(io, future, future_lower) == (lower_exists != null));
 }
 
 test "选项窗口 · 单例、非模态、项目开关、快捷键录制与关闭清理" {

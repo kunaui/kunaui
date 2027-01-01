@@ -25,9 +25,10 @@ pub const Source = struct {
     path: []const u8,
     stamp: kuna.Stamp,
     digest: kuna.Digest,
+    slice: ?@import("macho_slice.zig").Arch = null,
 
     pub fn from(inv: *const kuna.Snapshot) ?Source {
-        return .{ .path = inv.request.path, .stamp = inv.request.stamp orelse return null, .digest = inv.digest orelse return null };
+        return .{ .path = inv.request.path, .stamp = inv.request.stamp orelse return null, .digest = inv.digest orelse return null, .slice = inv.request.slice };
     }
 
     fn check(src: Source, io: Io) !void {
@@ -130,7 +131,7 @@ pub const Job = struct {
         job.after = try assembler.assemble(job.a, io, job.input[0..job.len], job.original.address, &job.diagnostic);
         if (job.offset == null) {
             try src.check(io);
-            job.index = try scan.mapped(job.a, io, src.path);
+            job.index = try scan.mapped(job.a, io, src.path, src.slice);
             job.offset = try fileOffset(&job.index.?, job.original.address, src.stamp.size);
         }
         try src.check(io);
@@ -153,7 +154,7 @@ pub const Job = struct {
         defer arena.deinit();
         const layout = if (job.addition) |spec| try segment.plan(arena.allocator(), io, file, src.stamp.size, spec) else null;
         // 数据库中的偏移不能替代原文件映射，别名地址也可能重叠。
-        const index = if (job.batch.len > 0) try scan.mapped(job.a, io, src.path) else null;
+        const index = if (job.batch.len > 0) try scan.mapped(job.a, io, src.path, src.slice) else null;
         defer if (index) |idx| idx.deinit();
         std.mem.sort(Entry, job.batch, {}, Entry.byOffset);
         var end: u64 = 0;

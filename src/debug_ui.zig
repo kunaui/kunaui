@@ -202,7 +202,7 @@ fn setup(w: *W, c: *C, narrow: bool) void {
         .attach => "请填写已获调试授权的进程 PID，并确认目标文件与正在运行的程序一致。",
     }, .{ .size = 13, .color = v.muted, .wrap = true });
     if (remote) ui.text(c, "调试协议没有加密或身份验证。建议使用本地转发，避免向公网开放端口。", .{ .size = 13, .color = v.gold, .wrap = true });
-    ui.text(c, if (windows) "需要 Python 3.8+ 和匹配的 LLDB Python 模块。可用 KUNA_PYTHON 指定 python.exe，KUNA_LLDB_PYTHON 指定模块目录。" else "需要 Python 3 和 LLDB Python 模块", .{ .size = 12, .color = v.faint, .wrap = true });
+    ui.text(c, if (windows) "需要 Python 3.8+ 和匹配的 LLDB Python 模块。可用 KUNA_PYTHON 指定 python.exe，KUNA_LLDB_PYTHON 指定模块目录。" else if (@import("builtin").os.tag == .macos) "需要 Python 3 和 LLDB Python 模块。Finder 启动时会检查 /usr/bin、Homebrew 和 Xcode LLDB，也可用绝对路径 KUNA_PYTHON、KUNA_LLDB_PYTHON 指定工具。" else "需要 Python 3 和 LLDB Python 模块", .{ .size = 12, .color = v.faint, .wrap = true });
 }
 
 fn watchesChanged(w: *W) void {

@@ -30,7 +30,7 @@ pub fn indexed(w: *const W, addr: u64, slot: enum { foreground, dock, peer }) ?*
     };
     const refs = item.xrefs orelse return null;
     const view_ptr = &page.string_views[@backingInt(slot)];
-    const request: kuna.Request = .{ .path = page.request.path, .kind = .references, .address = addr, .stamp = page.request.stamp };
+    const request: kuna.Request = .{ .path = page.request.path, .kind = .references, .address = addr, .stamp = page.request.stamp, .slice = page.request.slice };
     const result = if (view_ptr.*) |snap| blk: {
         snap.request = request;
         if (snap.references.ptr == refs.ptr and snap.references.len == refs.len) return snap;

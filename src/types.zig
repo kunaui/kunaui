@@ -143,6 +143,7 @@ pub const Library = struct {
                 .address = (w.symbol() orelse inv.functions[0]).address,
                 .stamp = inv.request.stamp,
                 .path = inv.request.path,
+                .slice = inv.request.slice,
             }) catch @panic("OOM");
         }
         self.launch(w, requests.items);
@@ -150,7 +151,7 @@ pub const Library = struct {
 
     fn request(w: *const W, address: u64) kuna.Request {
         const inv = w.inventory.?;
-        return .{ .kind = .pseudocode, .address = address, .stamp = inv.request.stamp, .path = inv.request.path };
+        return .{ .kind = .pseudocode, .address = address, .stamp = inv.request.stamp, .path = inv.request.path, .slice = inv.request.slice };
     }
 
     pub fn fetchCurrent(self: *Library, w: *W) void {

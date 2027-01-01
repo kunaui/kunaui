@@ -61,6 +61,7 @@ def parse_request(argv):
     if len(argv) < 7:
         raise ValueError('调试请求参数不完整')
     kind, path, args, cwd, pid, endpoint = argv[1:7]
+    arch = argv[7] if len(argv) > 7 else ''
     if kind not in ('remote', 'launch', 'attach', 'reconnect') or not path or '\x00' in path or '\x00' in cwd:
         raise ValueError('调试请求无效')
     if any(char in args for char in '\x00\n\r;&|><`$'):
@@ -73,7 +74,9 @@ def parse_request(argv):
         parsed_pid = int(pid)
     if kind in ('remote', 'reconnect') and not endpoint:
         raise ValueError('调试端点为空')
-    return dict(kind=kind, path=path, args=parsed_args, cwd=cwd or None, pid=parsed_pid, endpoint=endpoint)
+    if arch not in ('', 'arm64', 'x86_64'):
+        raise ValueError('调试架构无效')
+    return dict(kind=kind, path=path, args=parsed_args, cwd=cwd or None, pid=parsed_pid, endpoint=endpoint, arch=arch)
 
 
 # 保持 DLL 搜索目录生效，LLDB 会在首次使用时加载其他插件。
@@ -135,17 +138,49 @@ def load_api():
     if windows:
         windows_lldb(override)
     elif override:
+        if not os.path.isabs(override) or not os.path.isfile(os.path.join(override, 'lldb', '__init__.py')):
+            raise ImportError('KUNA_LLDB_PYTHON 应指向包含 lldb 模块的绝对目录')
         sys.path.insert(0, override)
     elif not importlib.util.find_spec('lldb'):
         version = f'python{sys.version_info.major}.{sys.version_info.minor}'
-        local = os.path.join(os.path.dirname(sys.argv[0]), 'kunaui-lldb', 'lib', version, 'site-packages')
-        if os.path.isdir(local):
-            sys.path.insert(0, local)
+        roots = [
+            os.path.join(os.path.dirname(sys.argv[0]), 'kunaui-lldb', 'lib', version, 'site-packages'),
+            f'/opt/homebrew/opt/llvm/lib/{version}/site-packages',
+            f'/usr/local/opt/llvm/lib/{version}/site-packages',
+        ]
+        for root in roots:
+            if os.path.isfile(os.path.join(root, 'lldb', '__init__.py')):
+                sys.path.insert(0, root)
+                break
         else:
-            path = subprocess.check_output(['lldb', '--no-lldbinit', '-P'], timeout=5, text=True)
-            sys.path.insert(0, path.strip())
+            commands = [['lldb', '--no-lldbinit', '-P']]
+            if sys.platform == 'darwin':
+                for xcrun in ('xcrun', '/usr/bin/xcrun'):
+                    try:
+                        lldb_exe = subprocess.check_output([xcrun, '--find', 'lldb'], timeout=5, text=True).strip()
+                        commands.insert(0, [lldb_exe, '--no-lldbinit', '-P'])
+                        break
+                    except (OSError, subprocess.SubprocessError):
+                        continue
+            for command in commands:
+                try:
+                    path = subprocess.check_output(command, timeout=5, text=True).strip()
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                if os.path.isfile(os.path.join(path, 'lldb', '__init__.py')):
+                    sys.path.insert(0, path)
+                    break
     import lldb
     return lldb
+
+
+def arch_matches(selected, triple):
+    arch = triple.split('-', 1)[0].lower()
+    if selected == 'arm64':
+        return arch in ('arm64', 'aarch64')
+    if selected == 'x86_64':
+        return arch in ('x86_64', 'amd64')
+    return arch == selected.lower()
 
 
 def check(error):
@@ -166,7 +201,8 @@ class Session:
         self.watch_revision = 0
         self.last = None
         self.transition = False
-        self.target = debugger.CreateTarget(request['path'])
+        self.arch = request.get('arch') or ''
+        self.target = debugger.CreateTargetWithFileAndArch(request['path'], self.arch) if self.arch else debugger.CreateTarget(request['path'])
         if not self.target or self.target.GetNumModules() == 0:
             raise RuntimeError('无法载入本地目标文件')
         self.module = self.target.GetModuleAtIndex(0)
@@ -185,6 +221,20 @@ class Session:
         check(error)
         if not self.process:
             raise RuntimeError('无法启动、附加或连接调试目标')
+        if kind not in ('remote', 'reconnect') and not self._verify_architecture():
+            try:
+                self.process.Detach()
+            finally:
+                raise RuntimeError('调试进程架构与选中 Mach-O 架构不匹配')
+
+    def _verify_architecture(self):
+        if not self.arch:
+            return True
+        triple = self.target.GetTriple() or ''
+        if not arch_matches(self.arch, triple):
+            return False
+        process_triple = self.process.GetProcessInfo().GetTriple() or ''
+        return bool(process_triple) and arch_matches(self.arch, process_triple)
 
     def address(self, addr):
         if not addr or addr.GetModule() != self.module:
@@ -193,6 +243,8 @@ class Session:
         return None if value == api.LLDB_INVALID_ADDRESS else value
 
     def breakpoint(self, action, va):
+        if self.arch and not self._verify_architecture():
+            raise RuntimeError('调试进程架构与选中 Mach-O 架构不匹配')
         if va in self.breakpoints:
             bp = self.breakpoints[va]
             if action in ('enable', 'disable'):
@@ -298,6 +350,8 @@ class Session:
             return False
         if state == api.eStateConnected:
             raise RuntimeError('debugserver 尚未附加进程，请在设备上先附加目标')
+        if self.arch and not self._verify_architecture():
+            raise RuntimeError('调试进程架构与选中 Mach-O 架构不匹配')
         disabled = [va for va, bp in self.breakpoints.items() if not bp.IsEnabled()]
         data = dict(pid=p.GetProcessID(), breaks=list(self.breakpoints), disabled=disabled,
                     watch_revision=self.watch_revision, message=message)

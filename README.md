@@ -26,7 +26,7 @@ Kunaui 是一款桌面二进制分析工具。打开 ELF、PE 或 Mach-O 文件�
 | Windows x64 | `kunaui-windows-x64` | `bin\kunaui.exe` |
 | Windows ARM64 | `kunaui-windows-arm64` | `bin\kunaui.exe` |
 
-Linux 包在 Ubuntu 24.04 上构建，需要兼容的系统库、GTK、libcurl 和 SQLite。macOS 通用包支持 macOS 13 及以上版本，仅使用临时签名，未经 Developer ID 签名或公证，系统可能会阻止打开。Windows 需要与所选包架构一致的 Visual C++ 运行库。
+Linux 包在 Ubuntu 24.04 上构建，需要兼容的系统库、GTK、libcurl 和 SQLite。macOS 通用包支持 macOS 13 及以上版本。CI 在 Intel macOS runner 上运行原生测试，再交叉构建 Apple Silicon slice 并合并 Universal 2。普通构建仅使用临时签名，未经 Developer ID 签名或公证，系统可能会阻止打开。拥有 Apple 证书和已认证 `asc` 后，可在 macOS 上运行 `python3 build-support/notarize-macos.py Kunaui.app --identity "Developer ID Application: ..." --notarize` 完成签名、公证和 stapling。Windows 需要与所选包架构一致的 Visual C++ 运行库。
 
 这些是持续集成构建。若尚无成功构建或下载已过期，可以选择其他成功记录或[从源码构建](#从源码构建)。
 

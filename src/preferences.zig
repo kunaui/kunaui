@@ -42,7 +42,7 @@ pub const Window = struct {
 
     fn closed(ctx: *anyopaque, _: *nanoui.Window) void {
         const owner: *State = @ptrCast(@alignCast(ctx));
-        owner.workspace.keys.recording = null;
+        owner.workspace.keys.cancelRecording();
         owner.preferences.query.deinit();
         owner.preferences = .{};
     }
@@ -64,7 +64,7 @@ pub const Window = struct {
 
     fn select(self: *Window, w: *W, pane: Pane) void {
         if (self.pane == pane) return;
-        w.keys.recording = null;
+        w.keys.cancelRecording();
         self.pane = pane;
         switch (pane) {
             .general => {},

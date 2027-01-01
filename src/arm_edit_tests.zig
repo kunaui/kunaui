@@ -87,7 +87,7 @@ test "ARM64 汇编 · Mach-O 按节换算文件偏移，拒绝覆盖与不一致
     const path = try tmp.dir.realPathFileAlloc(io, "input", a);
     defer a.free(path);
     var src = try source(path);
-    const index = try scan.mapped(a, io, path);
+    const index = try scan.mapped(a, io, path, null);
     defer index.deinit();
     const address = macho_patch.address;
     const offset = try patch.fileOffset(&index, address, src.stamp.size);

@@ -10,7 +10,7 @@ pub fn analyze(scratch: std.mem.Allocator, io: Io, req: @import("kuna.zig").Requ
     const exe = if (@import("builtin").is_test) @import("config").worker else try std.process.executablePathAlloc(io, a);
     const addr = if (req.kind.global()) "" else try std.fmt.allocPrint(a, "0x{x}", .{req.address});
     const span = if (req.size == 0) addr else try std.fmt.allocPrint(a, "{s}-0x{x}", .{ addr, req.address +| req.size });
-    const argv: []const []const u8 = switch (req.kind) {
+    const base_argv: []const []const u8 = switch (req.kind) {
         .functions => &.{ exe, "--kuna-worker", "functions", req.path, "--json" },
         .assembly => &.{ exe, "--kuna-worker", "disassemble", req.path, span, "--as", "code", "--json" },
         .pseudocode => try source.arguments(a, exe, req.path, addr, req.extent, req.edits, library),
@@ -21,7 +21,17 @@ pub fn analyze(scratch: std.mem.Allocator, io: Io, req: @import("kuna.zig").Requ
         .object => &.{ exe, "--kuna-worker", "gui-object", req.path },
         .calls => &.{ exe, "--kuna-worker", "gui-calls", req.path },
     };
-    return run(scratch, io, argv, 64 * 1024 * 1024, 1024 * 1024, 150);
+    return run(scratch, io, base_argv, 64 * 1024 * 1024, 1024 * 1024, 150, req.slice);
+}
+
+fn withSlice(a: std.mem.Allocator, argv: []const []const u8, slice: ?@import("macho_slice.zig").Arch) ![]const []const u8 {
+    const selected = slice orelse return argv;
+    const result = try a.alloc([]const u8, argv.len + 2);
+    @memcpy(result[0..2], argv[0..2]);
+    result[2] = "--gui-slice";
+    result[3] = @tagName(selected);
+    @memcpy(result[4..], argv[2..]);
+    return result;
 }
 
 // CreateProcessW 的命令行含终止符最多 32767 个 UTF-16 单元。
@@ -35,11 +45,13 @@ fn fitsCommandLine(argv: []const []const u8) bool {
     return true;
 }
 
-pub fn run(a: std.mem.Allocator, io: Io, argv: []const []const u8, out_limit: usize, err_limit: usize, seconds: u32) !std.process.RunResult {
+pub fn run(a: std.mem.Allocator, io: Io, argv: []const []const u8, out_limit: usize, err_limit: usize, seconds: u32, slice: ?@import("macho_slice.zig").Arch) !std.process.RunResult {
+    const command = try withSlice(a, argv, slice);
+    defer if (slice != null) a.free(command);
     const timeout: Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(seconds), .clock = .awake } };
-    if (@import("builtin").os.tag != .windows or fitsCommandLine(argv)) {
+    if (@import("builtin").os.tag != .windows or fitsCommandLine(command)) {
         return std.process.run(a, io, .{
-            .argv = argv,
+            .argv = command,
             .stdout_limit = .limited(out_limit),
             .stderr_limit = .limited(err_limit),
             .timeout = timeout,
@@ -48,7 +60,7 @@ pub fn run(a: std.mem.Allocator, io: Io, argv: []const []const u8, out_limit: us
 
     // 类型库和历史修改可能很大。只通过匿名管道传给子进程，不落盘。
     var child = try std.process.spawn(io, .{
-        .argv = &.{ argv[0], "--kuna-worker", "gui-args" },
+        .argv = &.{ command[0], "--kuna-worker", "gui-args" },
         .stdin = .pipe,
         .stdout = .pipe,
         .stderr = .pipe,
@@ -56,7 +68,7 @@ pub fn run(a: std.mem.Allocator, io: Io, argv: []const []const u8, out_limit: us
     defer child.kill(io);
     var buf: [8192]u8 = undefined;
     var input = child.stdin.?.writerStreaming(io, &buf);
-    try std.json.Stringify.value(argv[1..], .{}, &input.interface);
+    try std.json.Stringify.value(command[1..], .{}, &input.interface);
     try input.interface.flush();
     child.stdin.?.close(io);
     child.stdin = null;

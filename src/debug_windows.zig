@@ -44,7 +44,7 @@ fn python(io: Io, a: std.mem.Allocator) ![]const u8 {
     return error.PythonNotFound;
 }
 
-pub fn start(io: Io, script: []const u8, args: [7][]const u8) !Link {
+pub fn start(io: Io, script: []const u8, args: [8][]const u8) !Link {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const exe = try python(io, arena.allocator());
@@ -137,12 +137,13 @@ fn nextLine(link: *Link, buf: []u8) ![]const u8 {
 }
 
 const bridge = @embedFile("lldb_bridge.py");
-const launch_args = [7][]const u8{
+const launch_args = [8][]const u8{
     "C:\\应用 目录\\kunaui.exe",
     "launch",
     "C:\\无效 目录\\<目标>.exe",
     "--file \"C:\\文档 目录\\文件.txt\" \"\"",
     "C:\\工作 目录\\",
+    "",
     "",
     "",
 };

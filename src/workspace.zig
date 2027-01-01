@@ -267,16 +267,18 @@ pub const Workspace = struct {
         w.request(req);
     }
     fn request(w: *Workspace, req: kuna.Request) void {
-        if (req.kind == .references and req.address == w.xrefs.target) w.xrefs.stop();
+        var resolved = req;
+        if (resolved.slice == null) resolved.slice = if (w.inventory) |inv| inv.request.slice else @import("macho_slice.zig").native();
+        if (resolved.kind == .references and resolved.address == w.xrefs.target) w.xrefs.stop();
         w.auto.running = false;
         w.error_message.clear();
-        w.engine.start(@import("bounds.zig").constrained(w, req), w.types.declarations()) catch |err| {
+        w.engine.start(@import("bounds.zig").constrained(w, resolved), w.types.declarations()) catch |err| {
             w.output.add(w, true, "无法开始分析 · {s}", .{@errorName(err)});
             w.loading = null;
             w.error_message.set(@errorName(err));
             return;
         };
-        w.loading = req.kind;
+        w.loading = resolved.kind;
     }
     pub fn open(w: *Workspace, path: []const u8) void {
         if (path.len == 0 or std.mem.findScalar(u8, path, 0) != null) {
@@ -290,7 +292,6 @@ pub const Workspace = struct {
         }
         w.openSelected(path);
     }
-
     pub fn openSelected(w: *Workspace, path: []const u8) void {
         if (w.book.dirty) {
             if (path.ptr != w.pending_open.text().ptr) w.pending_open.set(path);
@@ -299,7 +300,6 @@ pub const Workspace = struct {
         }
         w.openConfirmed(path);
     }
-
     pub fn openConfirmed(w: *Workspace, path: []const u8) void {
         if (project.isDatabase(path)) {
             if (@import("windows.zig").conflict(w, path)) return;
@@ -312,7 +312,7 @@ pub const Workspace = struct {
             return;
         }
         w.tasks.index.start(path);
-        w.request(.{ .kind = .functions, .path = path });
+        w.request(.{ .kind = .functions, .path = path, .slice = @import("macho_slice.zig").native() });
         if (w.loading == null) w.tasks.index.fail(w.error_message.text());
     }
 

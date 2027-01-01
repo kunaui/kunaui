@@ -15,13 +15,13 @@ const Custom = struct {
     len: usize,
 
     fn init(key: S) ?Custom {
-        if (key.cmd or key.key == S.escape) return null;
+        if (key.key == S.escape) return null;
         var result: Custom = .{ .key = key, .len = 0 };
         var tmp: [5]u8 = undefined;
         const name: []const u8 = switch (key.key) {
             S.enter => "Enter",
-            S.up => if (key.ctrl or key.alt) "Up" else return null,
-            S.down => if (key.ctrl or key.alt) "Down" else return null,
+            S.up => if (key.cmd or key.ctrl or key.alt) "Up" else return null,
+            S.down => if (key.cmd or key.ctrl or key.alt) "Down" else return null,
             S.tab => "Tab",
             ' ' => "Space",
             S.f(1)...S.f(12) => std.fmt.bufPrint(&tmp, "F{d}", .{key.key - S.f(1) + 1}) catch unreachable,
@@ -31,7 +31,14 @@ const Custom = struct {
             },
             else => return null,
         };
-        const text = std.fmt.bufPrint(&result.label, "{s}{s}{s}{s}", .{ if (key.ctrl) "Ctrl+" else "", if (key.alt) "Alt+" else "", if (key.shift) "Shift+" else "", name }) catch unreachable;
+        const apple = @import("builtin").os.tag == .macos or @import("builtin").os.tag == .ios;
+        const text = std.fmt.bufPrint(&result.label, "{s}{s}{s}{s}{s}", .{
+            if (apple and key.cmd) "Cmd+" else "",
+            if (key.ctrl or (!apple and key.cmd)) "Ctrl+" else "",
+            if (key.alt) "Alt+" else "",
+            if (key.shift) "Shift+" else "",
+            name,
+        }) catch unreachable;
         result.len = text.len;
         return result;
     }
@@ -57,9 +64,20 @@ pub const Map = struct {
     warning: bool = false,
 
     pub fn deinit(self: *Map, a: Allocator) void {
+        self.cancelRecording();
         if (self.file) |path| a.free(path);
         self.message.deinit();
         self.* = .{};
+    }
+
+    pub fn beginRecording(self: *Map, action: Action) void {
+        self.recording = action;
+        ui.suspendMenuKeyEquivalents(true);
+    }
+
+    pub fn cancelRecording(self: *Map) void {
+        self.recording = null;
+        ui.suspendMenuKeyEquivalents(false);
     }
 
     pub fn get(self: *const Map, action: Action) commands.Binding {
@@ -81,8 +99,9 @@ pub const Map = struct {
     }
 
     fn conflict(self: *const Map, action: Action, key: S) ?Action {
+        const native = key.native();
         for (commands.bindings) |b| {
-            if (action != b.action and std.meta.eql(key, self.get(b.action).key)) return b.action;
+            if (action != b.action and std.meta.eql(native, self.get(b.action).key.native())) return b.action;
         }
         return null;
     }
@@ -155,7 +174,7 @@ pub const Map = struct {
         };
         if (w.windows) |windows| windows.update(w, .keys);
         self.warning = false;
-        self.recording = null;
+        self.cancelRecording();
         self.message.set(if (action != null) "快捷键已保存。" else "已恢复默认快捷键。");
     }
 
@@ -164,11 +183,11 @@ pub const Map = struct {
         const action = self.recording orelse return;
         const input = &c.input;
         if (commands.pressed(c, commands.binding(.back))) {
-            self.recording = null;
+            self.cancelRecording();
             self.message.clear();
             return;
         }
-        var key: S = .{ .key = 0, .ctrl = input.ctrl, .alt = input.alt, .shift = input.shift };
+        var key: S = .{ .key = 0, .cmd = input.cmd, .ctrl = input.ctrl, .alt = input.alt, .shift = input.shift };
         if (input.shortcut) |chord| {
             _ = c.shortcut(chord);
             key = chord.native();
@@ -200,7 +219,7 @@ pub const Map = struct {
         search.end();
         if (self.recording != null) {
             if (v.button(c, "", "取消", "", false)) {
-                self.recording = null;
+                self.cancelRecording();
                 self.message.clear();
             }
         } else if (v.button(c, "", "全部还原", "", false)) self.update(w, c, null, null);
@@ -241,7 +260,7 @@ pub const Map = struct {
             v.keycap(c, if (active) "…" else b.hint);
             if (row.clicked() and b.action != .back) {
                 c.focusId(0);
-                self.recording = if (active) null else b.action;
+                if (active) self.cancelRecording() else self.beginRecording(b.action);
                 self.message.clear();
             }
         }

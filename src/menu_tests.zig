@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const ui = @import("nanoui").ui;
 const State = @import("app.zig").State;
 const support = @import("test_support.zig");
@@ -92,6 +93,7 @@ test "录制快捷键、冲突拦截、跨会话恢复和还原" {
     const file = try std.fs.path.join(a, &.{ dir, "shortcuts.json" });
     defer a.free(file);
     const custom: ui.Shortcut = .{ .key = 'j', .ctrl = true, .shift = true };
+    const command_shortcut: ui.Shortcut = .{ .key = 'q', .cmd = true, .shift = true };
     {
         var state = State.init(a, io);
         defer state.deinit();
@@ -119,8 +121,10 @@ test "录制快捷键、冲突拦截、跨会话恢复和还原" {
         try expect(t.hasText("跳转到地址或符号") and !t.hasText("切换图形与反汇编"));
         try click(&t, "全部命令");
         try click(&t, "切换图形与反汇编");
-        t.typeText("r");
-        try equal("R", w.keys.hint(.graph));
+        try expect(w.keys.recording == .graph);
+        try expect(t.shortcut(command_shortcut));
+        t.settle(0.1);
+        try equal(if (builtin.os.tag == .macos or builtin.os.tag == .ios) "Cmd+Shift+Q" else "Ctrl+Shift+Q", w.keys.hint(.graph));
         t.key(.escape);
         try expect(w.dialog == null);
     }
@@ -138,14 +142,8 @@ test "录制快捷键、冲突拦截、跨会话恢复和还原" {
     try expect(t.shortcut(custom));
     try expect(w.dialog == .jump);
     t.key(.escape);
-    try expect(t.shortcut(.{ .key = 'f', .ctrl = true }));
+    try expect(t.shortcut(command_shortcut));
     t.settle(0.1);
-    t.typeText("r");
-    try equal("r", w.query.text());
-    try expect(w.current.kind == .assembly);
-    t.key(.escape);
-    t.typeText("r");
-    try support.finish(&state, &t);
     try expect(w.current.kind == .graph);
     t.resize(390, 680);
     t.settle(0.2);

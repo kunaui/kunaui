@@ -14,27 +14,7 @@ pub const Cache = page_cache.Cache;
 
 // 数据库通过重命名替换，比较实际父目录和文件名，兼容尚未创建的库。
 pub fn sameTarget(io: std.Io, lhs: []const u8, rhs: []const u8) bool {
-    if (lhs.len == 0 or rhs.len == 0) return false;
-    if (std.mem.eql(u8, lhs, rhs)) return true;
-    const os = @import("builtin").os.tag;
-    const equal = if (os == .windows) std.os.windows.eqlIgnoreCaseWtf8 else std.ascii.eqlIgnoreCase;
-    const a = std.fs.path.basename(lhs);
-    const b = std.fs.path.basename(rhs);
-    if (os == .windows or os == .macos) {
-        // 已存在的别名也可能指向同一文件，例如 Windows 短文件名。
-        if (!equal(a, b)) {
-            const left = std.Io.Dir.cwd().statFile(io, lhs, .{}) catch return false;
-            const right = std.Io.Dir.cwd().statFile(io, rhs, .{}) catch return false;
-            return left.inode == right.inode and left.kind == right.kind and left.ctime.nanoseconds == right.ctime.nanoseconds;
-        }
-    } else if (!std.mem.eql(u8, a, b)) return false;
-    const Dir = std.Io.Dir;
-    var left: [Dir.max_path_bytes]u8 = undefined;
-    var right: [Dir.max_path_bytes]u8 = undefined;
-    const n = Dir.cwd().realPathFile(io, std.fs.path.dirname(lhs) orelse ".", &left) catch return false;
-    const m = Dir.cwd().realPathFile(io, std.fs.path.dirname(rhs) orelse ".", &right) catch return false;
-    if (os == .windows) return equal(left[0..n], right[0..m]);
-    return std.mem.eql(u8, left[0..n], right[0..m]);
+    return @import("path_identity.zig").sameTarget(io, lhs, rhs);
 }
 
 pub fn isBackup(path: []const u8) bool {
@@ -128,6 +108,7 @@ pub const Session = struct {
     analysis_queue: queue.SavedQueue = .{},
     ai_evidence: evidence.Saved = .{},
     debug_watches: []const []const u8 = &.{},
+    slice: ?@import("macho_slice.zig").Arch = null,
 };
 
 pub const Result = struct {
@@ -267,6 +248,7 @@ pub const Job = struct {
                     .debug_watches = try w.debugger.watches.snapshot(a),
                     .stamp = inv.request.stamp.?,
                     .digest = inv.digest,
+                    .slice = inv.request.slice,
                 },
             };
         }
@@ -379,6 +361,7 @@ pub const Job = struct {
         r.cache.budget_mib = session.cache_mib;
         try page_cache.restore(job, data, check_source);
         const inv = r.inventory.?;
+        inv.request.slice = session.slice orelse @import("macho_slice.zig").native();
         inv.digest = session.digest;
         if (check_source) {
             const native = if (@import("builtin").os.tag == .windows) win_path else posix_path;

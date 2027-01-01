@@ -52,7 +52,7 @@ pub const tools = .{
 
 fn request(w: *const W, kind: kuna.Kind, address: u64) !kuna.Request {
     const project = w.inventory.?.request;
-    var req: kuna.Request = .{ .kind = kind, .path = project.path, .stamp = project.stamp, .address = address };
+    var req: kuna.Request = .{ .kind = kind, .path = project.path, .stamp = project.stamp, .address = address, .slice = project.slice };
     if (kind == .assembly or kind == .pseudocode) {
         const f = mcp.containing(w, address) orelse return error.UnknownAddress;
         req.address = f.address;

@@ -164,7 +164,7 @@ test "新段 · PE32 和 PE32+ 节表含实际可读映射，写权限可选" {
         try expect(std.mem.readInt(u32, data[at + 8 ..][0..4], .little) == 777);
         try expect(std.mem.readInt(u32, data[at + 20 ..][0..4], .little) == job.segment_offset);
         try expect(data[at + 39] == (if (i == 0) @as(u8, 0xc0) else 0x40));
-        const idx = try @import("byte_scan.zig").mapped(a, io, out);
+        const idx = try @import("byte_scan.zig").mapped(a, io, out, null);
         defer idx.deinit();
         try expect(try patch.fileOffset(&idx, job.segment_address, data.len) == job.segment_offset);
     }
