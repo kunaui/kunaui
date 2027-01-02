@@ -303,7 +303,7 @@ fn agent(w: *W, c: *C) void {
         },
         .primary => {
             if (active) return chat.stop();
-            chat.configure();
+            chat.configure(w.engine.io);
             if (!q.running and (chat.settings or chat.archive.visible or chat.target_editor.visible or chat.confirm_rewind or chat.rewinding)) {
                 w.dismiss(c);
                 if (!chat.visible) chat.toggle(c);

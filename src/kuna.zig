@@ -1,4 +1,5 @@
 const std = @import("std");
+const patched = @import("patch_decompile.zig");
 const source = @import("source.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -188,6 +189,11 @@ var next_generation: std.atomic.Value(usize) = .init(1);
 
 // 字符串和解析结果随快照一起释放。
 pub const Snapshot = struct {
+    patch_view: ?*Snapshot = null,
+    patch_revision: ?u64 = null,
+    patch_pending: bool = false,
+    patch_origin: ?patched.Origin = null,
+    patch_shift: u64 = 0,
     arena: std.heap.ArenaAllocator,
     readers: usize = 0,
     digest: ?Digest = null,
@@ -232,6 +238,7 @@ pub const Snapshot = struct {
             self.readers -= 1;
             return;
         }
+        if (self.patch_view) |view| view.destroy();
         const gpa = self.arena.child_allocator;
         self.arena.deinit();
         gpa.destroy(self);
@@ -415,7 +422,7 @@ pub const Snapshot = struct {
                     code: ?[]const u8 = null,
                     @"error": ?[]const u8 = null,
                     line_mappings: ?[]Mapping = null,
-                    tokens: ?[]const source.Token = null,
+                    tokens: ?[]source.Token = null,
                     variables: ?[]source.StackSlot = null,
                     stack_objects: ?[]source.StackSlot = null,
                     stack: ?[]source.StackSlot = null,
@@ -438,6 +445,19 @@ pub const Snapshot = struct {
                 var iter = std.mem.splitScalar(u8, std.mem.trim(u8, self.code, "\r\n"), '\n');
                 while (iter.next()) |line| try lines.append(self.arena.allocator(), std.mem.trimEnd(u8, line, "\r"));
                 self.lines = lines.items;
+                // Mach-O header growth moves addresses in the analysis copy only.
+                if (self.patch_shift != 0) {
+                    if (record.line_mappings) |rows| for (rows) |*row| {
+                        const addresses = try self.arena.allocator().dupe(u64, row.addresses);
+                        for (addresses) |*address| address.* -|= self.patch_shift;
+                        row.addresses = addresses;
+                    };
+                    if (record.tokens) |tokens| for (tokens) |*t| {
+                        if (t.address) |*addr| addr.* -|= self.patch_shift;
+                        if (t.function) |*addr| addr.* -|= self.patch_shift;
+                        if (t.global) |*addr| addr.* -|= self.patch_shift;
+                    };
+                }
                 if (record.line_mappings) |rows| try self.indexMappings(rows);
                 self.index = try source.Index.build(self.arena.allocator(), self, record.tokens orelse &.{});
                 if (doc.edits == null) @import("local_rewrite.zig").replay(self) catch |err| return self.rejectLocal(err);
@@ -500,12 +520,12 @@ pub const Snapshot = struct {
         const snap = try gpa.create(Snapshot);
         snap.* = .{ .arena = .init(gpa), .request = .{ .kind = .object, .path = path } };
         errdefer snap.destroy();
-        try snap.execute(io, .{});
+        try snap.execute(io, .{}, null);
         if (snap.problem != null) return error.InvalidNative;
         if (!std.meta.eql(stamp, try Stamp.read(io, path))) return error.SourceChanged;
         return snap;
     }
-    fn execute(self: *Snapshot, io: Io, library: source.Declarations) !void {
+    fn execute(self: *Snapshot, io: Io, library: source.Declarations, input: ?patched.Input) !void {
         const a = self.arena.allocator();
         if (self.request.kind == .functions) {
             self.request.path = try Io.Dir.cwd().realPathFileAlloc(io, self.request.path, a);
@@ -518,7 +538,7 @@ pub const Snapshot = struct {
         const req = self.request;
         const scratch = self.arena.child_allocator;
         const decls = if (req.kind == .pseudocode) library.prepared(req.address, req.edits, &self.managed_stamp) else library;
-        const result = try @import("worker_process.zig").analyze(scratch, io, req, decls);
+        const result = if (input) |patches| try patches.analyze(scratch, io, self, decls) else try @import("worker_process.zig").analyze(scratch, io, req, decls);
         defer scratch.free(result.stdout);
         defer scratch.free(result.stderr);
         if (!result.term.success()) {
@@ -542,7 +562,7 @@ pub const Snapshot = struct {
         }
         if (req.kind == .functions and !std.meta.eql(req.stamp.?, try Stamp.read(io, req.path))) return error.SourceChanged;
         try self.decode(result.stdout);
-        if (self.managed_stamp != null and decls.automatic == null and self.problem == null) try @import("structure_inference.zig").refine(self, io, decls);
+        if (input == null and self.managed_stamp != null and decls.automatic == null and self.problem == null) try @import("structure_inference.zig").refine(self, io, decls);
     }
 };
 
@@ -554,18 +574,38 @@ pub const Engine = struct {
 
     // 类型库在任务完成或取消前保持不变。
     pub fn start(self: *Engine, req: Request, library: source.Declarations) !void {
+        return self.launch(req, library, null, null);
+    }
+
+    pub fn startPatched(self: *Engine, w: *const @import("workspace.zig").Workspace, raw: *const Snapshot) !void {
+        const input = try patched.Input.capture(self.gpa, w, raw);
+        errdefer input.storage.deinit();
+        var req = raw.request;
+        req.path = input.source.path;
+        req.stamp = input.source.stamp;
+        req.slice = input.source.slice;
+        // Old local-variable assertions identify values that may no longer exist.
+        req.edits = &.{};
+        for (raw.request.edits, 0..) |e, i| if (e.kind == .prototype) {
+            req.edits = raw.request.edits[i..][0..1];
+        };
+        try self.launch(req, w.types.declarations(w), input, .{ .generation = raw.generation, .revision = w.arm_edit.patches.revision });
+    }
+
+    fn launch(self: *Engine, req: Request, library: source.Declarations, input: ?patched.Input, origin: ?patched.Origin) !void {
         self.cancel();
         const snap = try self.gpa.create(Snapshot);
-        snap.* = .{ .arena = .init(self.gpa), .request = req };
+        snap.* = .{ .arena = .init(self.gpa), .request = req, .patch_origin = origin };
         errdefer snap.destroy();
         snap.request.path = try snap.arena.allocator().dupe(u8, req.path);
         if (req.edits.len > 0) snap.request.edits = try source.Edit.clone(snap.arena.allocator(), req.edits);
         self.ready.store(false, .release);
-        self.task = try self.io.concurrent(run, .{ self, snap, library });
+        self.task = try self.io.concurrent(run, .{ self, snap, library, input });
     }
 
-    fn run(self: *Engine, snap: *Snapshot, library: source.Declarations) *Snapshot {
-        snap.execute(self.io, library) catch |err| {
+    fn run(self: *Engine, snap: *Snapshot, library: source.Declarations, input: ?patched.Input) *Snapshot {
+        defer if (input) |p| p.storage.deinit();
+        snap.execute(self.io, library, input) catch |err| {
             snap.offline = err == error.SourceUnavailable or err == error.SourceChanged;
             snap.problem = switch (err) {
                 error.FileNotFound => "找不到文件，请检查输入路径。",

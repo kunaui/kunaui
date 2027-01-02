@@ -3,6 +3,7 @@ const nanoui = @import("nanoui");
 const State = @import("app.zig").State;
 const W = @import("workspace.zig").Workspace;
 const project = @import("project.zig");
+const Host = @import("project_tabs.zig").Host;
 
 pub fn conflict(w: *W, path: []const u8) bool {
     const group = w.windows orelse return false;
@@ -28,11 +29,43 @@ pub const Group = struct {
     }
 
     pub fn open(group: *Group, path: ?[]const u8) !*State {
+        const host = try group.gpa.create(Host);
+        host.* = .{ .group = group };
+        const state = group.addTab(host, path) catch |err| {
+            host.items.deinit(group.gpa);
+            group.gpa.destroy(host);
+            return err;
+        };
+        errdefer group.remove(state);
+        if (group.app) |app| {
+            var buf: [64]u8 = undefined;
+            const title = if (group.serial == 0) "Kuna" else try std.fmt.bufPrint(&buf, "Kuna · 工作区 {d}", .{group.serial + 1});
+            state.window = try app.newWindow(.{
+                .title = title,
+                .icon = @import("style.zig").app_icon,
+                .width = 1200,
+                .height = 780,
+                .should_close = .{ .ctx = host, .func = Host.shouldClose },
+                .on_close = .{ .ctx = host, .func = onClose },
+                .content = .{ .view = state.content() },
+            });
+        }
+        group.serial += 1;
+        return state;
+    }
+
+    pub fn addTab(group: *Group, host: *Host, path: ?[]const u8) !*State {
         const a = group.gpa;
+        try host.items.ensureUnusedCapacity(a, 1);
         const state = try a.create(State);
         state.* = State.init(a, group.io);
-        errdefer group.release(state);
+        errdefer {
+            state.deinit();
+            a.destroy(state);
+        }
         const w = &state.workspace;
+        w.host = host;
+        if (host.items.items.len != 0) state.window = host.current().window;
         w.windows = group;
         w.startup_path = path;
         if (group.file) |file| {
@@ -49,22 +82,8 @@ pub const Group = struct {
             w.fonts.load(w);
             w.toolbar.load(w);
         } else w.recent.warning = true;
-        try group.items.ensureUnusedCapacity(a, 1);
-        if (group.app) |app| {
-            var buf: [64]u8 = undefined;
-            const title = if (group.serial == 0) "Kuna" else try std.fmt.bufPrint(&buf, "Kuna · 工作区 {d}", .{group.serial + 1});
-            state.window = try app.newWindow(.{
-                .title = title,
-                .icon = @import("style.zig").app_icon,
-                .width = 1200,
-                .height = 780,
-                .should_close = .{ .ctx = state, .func = State.shouldClose },
-                .on_close = .{ .ctx = state, .func = onClose },
-                .content = .{ .view = state.content() },
-            });
-        }
-        group.serial += 1;
-        group.items.appendAssumeCapacity(state);
+        try group.items.append(a, state);
+        host.items.appendAssumeCapacity(state);
         return state;
     }
 
@@ -80,6 +99,9 @@ pub const Group = struct {
                 if (group.items.items.len != 0) group.items.items[0].workspace.error_message.set(@errorName(err));
                 return;
             };
+            const host = state.workspace.host.?;
+            host.active = std.mem.findScalar(*State, host.items.items, state).?;
+            host.visible = 0;
             state.workspace.open(path);
             if (state.window) |window| {
                 window.focus();
@@ -92,14 +114,18 @@ pub const Group = struct {
     pub fn shouldTerminate(ctx: ?*anyopaque) bool {
         const group: *Group = @ptrCast(@alignCast(ctx.?));
         for (group.items.items) |state| {
-            state.exit.quit(&state.workspace);
+            const host = state.workspace.host.?;
+            if (host.current() != state) continue;
+            host.quit();
             if (state.window) |window| window.redraw();
         }
         return group.items.items.len == 0;
     }
     fn onClose(ctx: *anyopaque, _: *nanoui.Window) void {
-        const state: *State = @ptrCast(@alignCast(ctx));
-        state.workspace.windows.?.remove(state);
+        const host: *Host = @ptrCast(@alignCast(ctx));
+        const group = host.group;
+        while (host.items.items.len > 1) group.remove(host.current());
+        group.remove(host.current());
     }
 
     pub fn remove(group: *Group, state: *State) void {
@@ -110,6 +136,7 @@ pub const Group = struct {
     }
 
     fn release(group: *Group, state: *State) void {
+        state.workspace.host.?.detach(state);
         state.deinit();
         group.gpa.destroy(state);
     }

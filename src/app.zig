@@ -24,13 +24,8 @@ pub const State = struct {
         s.workspace.deinit();
     }
 
-    pub fn shouldClose(ctx: *anyopaque, window: *nanoui.Window) bool {
-        const s: *State = @ptrCast(@alignCast(ctx));
-        if (s.exit.request(&s.workspace)) return true;
-        window.redraw();
-        return false;
-    }
     pub fn content(s: *State) ui.View {
+        if (s.workspace.host) |host| return styled(ui.View.init(host, @import("project_tabs.zig").Host.view));
         return styled(ui.View.init(s, State.view));
     }
 
@@ -43,7 +38,7 @@ pub const State = struct {
         @import("scrollbars.zig").begin(c);
         const w = &s.workspace;
         defer s.preferences.refresh(w);
-        defer s.exit.finishFrame(w, c, s.window);
+        defer if (w.host) |host| host.finish(s, c) else s.exit.finishFrame(w, c, s.window);
         v.apply(c);
         const wide = c.size.w >= 900 and c.size.h >= 500;
         if (w.panels.wide != wide) {
@@ -96,10 +91,12 @@ pub const State = struct {
             }
         }
         {
+            if (w.host != null) ui.keyInt(c, @intFromPtr(s));
             const root = ui.div(c).column().sizeFull().bg(v.bg);
             defer root.end();
             if (!closing and w.dialog == null) c.acceptDrop(root.index);
             s.bar.view(w, c);
+            if (w.host) |host| host.strip(c);
             w.recent.block_keys = s.bar.current != null or closing;
             @import("toolbar.zig").header(w, c, &s.bar);
             v.rule(c);
@@ -279,7 +276,7 @@ fn overlay(w: *W, c: *C) void {
     const editing_source = mode == .variable or mode == .retype or mode == .signature;
     const medium = mode == .global_type or mode == .expr_cast or mode == .remove_function or mode == .reanalyze or mode == .merge_local or mode == .split_local or mode == .make_code or mode == .make_function or mode == .offset_view or mode == .define_data or mode == .bounds or mode == .enum_display or mode == .union_choice or mode == .pane_links or mode == .arm_edit or mode == .fonts or mode == .function_filters or mode == .resume_session or mode == .toolbar or mode == .colors or mode == .groups or mode == .layouts or mode == .tasks or mode == .review or mode == .export_code or mode == .export_output or mode == .recovery or mode == .theme;
     const comparison = mode == .compare or mode == .db_diff or mode == .source_diff;
-    const editor = mode == .bookmarks or mode == .signature or mode == .patches or mode == .edit_history;
+    const editor = mode == .bookmarks or mode == .signature or mode == .pseudo_patch or mode == .patches or mode == .edit_history;
     const browser = mode == .pcode or mode == .xref_graph or mode == .indirect or mode == .switches or mode == .abi_evidence or mode == .lifetime or mode == .data_flow or mode == .recover_proto or mode == .names or mode == .pointer_guess or mode == .memory or mode == .il2cpp or mode == .il2cpp_diagnostics or mode == .il2cpp_diff or mode == .vtables or mode == .objc or mode == .structures or mode == .arguments;
     const ai_panel = mode == .evidence or mode == .selection_explain;
     const metadata_input = mode == .il2cpp and w.il2cpp.metadata == null and !w.il2cpp.symbols.visible;
@@ -304,6 +301,7 @@ fn overlay(w: *W, c: *C) void {
         .make_function, .make_code => 384,
         .undefine => 236,
         .patches => 576,
+        .pseudo_patch => 660,
         .pane_links => 470,
         .mcp => if (c.size.w < 540) 540 else 508,
         .theme => 514,
@@ -388,6 +386,7 @@ fn overlay(w: *W, c: *C) void {
             .il2cpp_diff => "IL2CPP 版本差异",
             .vtables => "C++ 虚函数表",
             .objc => "Objective-C 类与方法",
+            .pseudo_patch => "编辑伪代码",
             .arm_edit => "编辑 ARM64 汇编",
             .patches => "补丁写入二进制",
             .pane_links => "窗格同步",
@@ -466,6 +465,7 @@ fn overlay(w: *W, c: *C) void {
     if (mode == .il2cpp_diagnostics or mode == .il2cpp_diff) return w.il2cpp_reports.view(w, c);
     if (mode == .vtables) return @import("vtables.zig").view(w, c);
     if (mode == .objc) return @import("objc.zig").view(w, c);
+    if (mode == .pseudo_patch) return @import("pseudo_patch.zig").view(w, c);
     if (mode == .arm_edit) return @import("arm_edit.zig").view(w, c);
     if (mode == .patches) return @import("arm_edit.zig").list(w, c);
     if (mode == .debugger) return @import("debug_ui.zig").view(w, c);

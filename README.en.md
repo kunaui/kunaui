@@ -188,6 +188,24 @@ Debugging requires Python 3 and the LLDB Python bindings. Press `Ctrl+Shift+D` t
 
 Editing ARM64 assembly requires `llvm-mc`. Select an instruction, press `Ctrl+Shift+E` to edit it, and press `Enter` to preview the encoding. **Apply** (应用) saves the edit to the current database automatically. To create a patched file, press `Ctrl+P` to open **Edit → Write patches to binary** (编辑 → 补丁写入二进制). Review the changes and choose a new filename. You may need to sign the exported copy again.
 
+In `F5`, select a line and press `Alt+E` or right-click **Edit pseudocode inline** (行内编辑伪代码). Press `Enter` to compare the original and replacement ARM64 assembly and bytes, or `Esc` to cancel. Local edits support simple integer assignments and returns, plus changes to a constant `float` or `double` subscript even in an `if` condition. The subscript must map uniquely to an immediate-offset load or a vector lane copy. Check that the new index stays within the actual array. If the edit cannot be isolated and the function has no saved patch, choose **Preview whole function** (整函数编译预览) to carry the draft into the full editor and review the recompiled function before applying. Previewing unchanged source shows the original assembly and creates no patch unless you explicitly force a rebuild.
+
+For ARM64 ELF64 (Android) or unencrypted ARM64 Mach-O 64 (iOS), open `F5` and choose **Edit pseudocode** (编辑伪代码) or press `Alt+Shift+E`. Edit the signature and body, with optional types, prototypes and `extern` declarations before the function. Signature changes generate an adapter at the old ABI entry. Parameters match by name, then position. Specify arguments explicitly with a leading comment such as `// @args x, 3`. Check the inferred prototype and conversions before applying. Use `Ctrl+F` or 在代码中搜索 to search the source. `Enter` keeps the current indentation and adds four spaces after `{`, while `Ctrl+Enter` compiles a preview.
+
+When changing a return value to an integer constant, the editor tries a whole-function preview if it cannot isolate the return instruction. Check the scope before applying. Equal or shorter replacements that fit the verified contiguous instruction range need no segment name. After saving, `F5` decompiles the patched instructions and rebuilds line mappings. The compiler may remove unused branches and variables. Use `Alt+Shift+E` to reopen your saved source. Decompilation requires the original binary and uses a temporary copy for expanded code. Use `Ctrl+Alt+Z` to review, undo or redo edits. Use `Ctrl+P` to remove a patch or export a copy. Toggle the function sidebar with the arrow in its header or at the window edge, or press `Ctrl+1`.
+
+Simple integer returns or assignments with unique mappings can be patched locally. Other edits use Clang on `PATH` or at the absolute path in `KUNA_CLANG` to compile one C17 translation unit. Define helper functions in the same source and call them from the entry method. Pointers, structs, callbacks, floating-point values, strings and read-only constants are supported. Struct definitions can come from local types, IL2CPP or the current edit. Nonstandard integer widths such as `undefined7` and byte fields such as `v._1_3_` (three bytes at offset 1) are supported. C storage for these integers can include padding. Verify inferred types, layouts and pointer validity before applying.
+
+Call existing functions and bound imports. Open the callee in F5 for its prototype or declare `int helper(int);` before the function. Give a global its type in the globals view or declare `extern int counter;` before using `counter = helper(counter);`. Review direct calls, import slots and data addresses in the preview. Targets of `blr` are determined at runtime. C++-qualified calls retained by the decompiler, such as `std::__1::basic_string::replace(...)`, are lowered to an internal C identifier and resolved against a same-named function in the image. Missing targets are rejected as external references, so no targetless call is emitted.
+
+Add a leading comment such as `// @import libscale.so scale_value` or `// @import @rpath/libscale.dylib scale_value` on iOS, then declare `int scale_value(int);`. Use one line per symbol. The target loader must be able to find the library. ELF needs dynamic and section tables. Mach-O needs supported dyld bindings. ARM64e calls can use existing chained slots with IA or IB keys, address diversity and discriminators. Unknown authentication is rejected.
+
+Each method supports 512 KiB of source, 65,536 instructions, 1 MiB of constants and 1 MiB of writable storage. Shorter replacements use NOP padding. Larger methods share an RX segment whose name you enter manually. New static and global variables use a separate RW segment whose name you enter manually and are private to the patch. Aligned static pointer initializers and `_Thread_local` (or `thread_local`) are supported. Thread storage uses pthread keys and adds system library imports. Keep the library loaded while threads use its data. If Mach-O header space is tight, the exporter tries sectionless segment commands. Edits without additional bindings or pointer relocations can also use zero padding after the last section of `__TEXT` and `__DATA`. The preview identifies this case. When neither option fits, the exporter tries to grow the load command area in 16 KiB pages.
+
+Click 自动布局 in the Mach-O editor to select 强制重建 (force rebuild). Even short replacements then use a new segment. This setting is saved with the method and affects the entire exported copy. The preview shows relocated addresses. The database retains original addresses. Rebuilding removes the stale signature. Universal files must have a unique ARM64 slice. Other slices retain their contents. Unsupported relocations, ambiguous header references and unsupported linker layouts block export. Check entry points, calls and runtime behavior before using a rebuilt copy.
+
+A leading `// @abi int f(int x, ...)` corrects the original entry prototype. When both signatures are variadic, use `va_list`, `va_start`, `va_arg`, `va_copy` and `va_end` to consume the original variable arguments. Use `@args` for fixed parameters. Check argument types and count against the callers. Edited type declarations take precedence. Unknown pointer types can remain opaque. Supply the layout for field access and by-value use. Preprocessing, inline assembly and out-of-range references are unsupported. Export handles the binary only. Packaging and signing are separate.
+
 </details>
 
 ## Save and recover projects
@@ -204,7 +222,7 @@ Press `Ctrl+Shift+K` to open chat and enter the model name and full endpoint URL
 
 **Check the endpoint and what you're sharing before you send.** By default, Kunaui sends your question and up to four recent complete question-and-answer pairs, which may include code you shared earlier. Attachments, code retrieved by the agent, and tool results may also go to the selected service. To work with the selection locally, press `Ctrl+Alt+Shift+E` to preview, copy, or save it as Markdown.
 
-The agent is off by default and starts in read-only mode when enabled. You can review, edit, or skip each suggestion. Choose **Allow writes for this turn** (允许本轮写入) to let the agent modify the project directly within the scope you authorize. If the project already has a database, this also saves other pending edits in the workspace. To undo the turn, open **Change history** (修改记录) and choose **Roll back this turn** (回滚这一轮).
+The agent is off by default and starts in read-only mode when enabled. Chat settings provide a thinking toggle and low, medium and high intensity levels. The choice is saved in Kunaui's user state directory and restored on the next launch. Enabled requests carry the selected reasoning effort. The chat footer shows an approximate context token count based on the current prompts, conversation, attachments and draft. You can review, edit, or skip each suggestion. Choose **Allow writes for this turn** (允许本轮写入) to let the agent modify the project directly within the scope you authorize. If the project already has a database, this also saves other pending edits in the workspace. To undo the turn, open **Change history** (修改记录) and choose **Roll back this turn** (回滚这一轮).
 
 <details>
 <summary><strong>Connect a model manually or use Magpie</strong></summary>
@@ -226,6 +244,16 @@ You can queue up to 6 waiting read-only tasks. The `.kdb` omits ordinary chat hi
 </details>
 
 ## Connect an MCP client
+
+**Read the open KDB.** Press `Ctrl+Alt+Shift+M` in its window, leave the channel name set to `main`, and start the service. Run `kunaui --mcp` with client arguments `["--mcp"]`. The default connection selects the visible KDB when it connects and sees unsaved annotations. Switching tabs later leaves the client’s selection unchanged. For custom names use `kunaui --mcp-connect NAME`.
+
+**Project tabs.** Click the plus in the project bar or press `Ctrl+Shift+N`, then use `Ctrl+O` to open another KDB. Each project keeps its code tabs, navigation, annotations and chat. Press `Ctrl+Alt+Tab` for the next project, add `Shift` for the previous one, or press `Ctrl+Shift+W` to close a project tab. `Ctrl+T` still duplicates the code tab within a project.
+
+**Compare versions.** The built-in agent can query other open databases in the same process during read-only turns. An external MCP connection can read other KDB tabs in the same window. To include a separate window created with `Ctrl+N`, enable MCP there with a distinct name such as `v2`.
+
+1. Call `list_databases` for names and IDs. ID `0` is the original workspace.
+2. Call `compare_databases` with the other ID, for example `{"id":12}`. Page with `offset` and `limit`. `basis` identifies the matching evidence. `unknown` means insufficient code evidence. An unmatched function may have been renamed or moved.
+3. Call `select_database` with that ID to query cached analysis in the other window. Use `{"id":0}` to return. Selection lasts for one MCP connection or one agent turn. Other windows disallow edits, navigation and selection sharing through this connection. If a window closes, select again.
 
 **Open a file independently (Windows, macOS, and Linux).** The client starts a separate process with `--mcp`. It opens the file read-only by default and sees only saved changes. You can leave the window service off. In this Windows example, replace both paths with absolute paths on your machine. Escape each backslash as `\\` in JSON.
 
@@ -275,6 +303,18 @@ With `--mcp`, you can add one permission option after the file path in `args`, f
 <details>
 <summary><strong>MCP tools, arguments, and batch editing examples</strong></summary>
 
+The built-in agent and MCP share these read-only tools. Each request accepts up to eight targets and each page contains up to 100 rows. The agent and headless MCP load missing pages on demand. Window connections read cached pages. On `NotCached`, use `navigate` to load the view and retry when `busy` is false. Offline projects can only return saved analysis.
+
+| Tool | Example and result |
+|---|---|
+| `lookup_funcs` | `{"queries":["main","0x1004"]}` resolves original names, aliases and addresses in order. |
+| `list_funcs`, `list_globals` | `{"queries":{"filter":"init*","offset":0,"count":20}}` accepts substrings, `*` and `?`. Pass an array for multiple queries. Follow each `next_offset`. Globals use the `object` view. |
+| `imports` | `{"offset":0,"count":20}` reads imports from `object`. Unknown addresses are `null`. |
+| `decompile`, `disasm` | `{"addr":"main","offset":0}` reads pseudocode or assembly. Set `max_lines` or `max_instructions` respectively. Pass `cursor.next` as the next `offset`. |
+| `xrefs_to`, `callees`, `get_string` | `{"addrs":["0x1000","0x2000"]}` looks up incoming references, unique direct callees or indexed strings. Use the `references`, `calls` and `strings` views respectively. |
+
+Use `resources/list` and `resources/read` to browse `kunaui://project/metadata`, `kunaui://cursor` and `kunaui://types`. `resources/templates/list` offers `kunaui://struct/{name}` for fields. Only window connections expose `kunaui://selection`, which returns the same explicitly shared snapshot as `get_shared_selection`.
+
 | Tool | Usage |
 | --- | --- |
 | `kunaui_status` | Check the current address, view, function name (`function_name`), one-based pseudocode line number (`selected_line`), cache counts, offline status, and `navigation_paused`. |
@@ -284,7 +324,7 @@ With `--mcp`, you can add one permission option after the file path in `args`, f
 | `set_global_type` | Requires source editing. Pass `address` and `type`, for example `{"address":"0x4000","type":"unsigned int"}`. An empty type string clears the type. Supports `batch_edit` and `undo_edit`. |
 | `suggest_prototype` | Pass the callee's entry `address` for a read-only preview of type evidence from cached call sites. Argument `position` starts at 0 and is `null` for the return value. Returns up to 32 rows with up to 4 pieces of evidence per row. Review a nonempty `proposed` value before applying it with `set_prototype`. |
 | `get_disassembly`, `get_pseudocode`, `get_xrefs` | Read cached content for an optional `address`. Defaults to the current page address. |
-| `navigate` | Pass `address` and optionally set `view` to `assembly`, `pseudocode`, `references`, `hex`, `graph`, or `strings`. An optional `message` of up to 64 characters explains the jump in the window without adding a comment. |
+| `navigate` | Pass `address` and optionally set `view` to `assembly`, `pseudocode`, `references`, `hex`, `graph`, `strings`, `calls`, or `object`. An optional `message` of up to 64 characters explains the jump in the window without adding a comment. |
 | `rename` | Requires annotation permission. Pass a function entry or global variable `address` and a new `name`. An empty string restores the original name. |
 | `set_comment` | Requires annotation permission. Pass `address` and `comment`. By default this replaces the comment. Use `append: true` to append a line or an empty string to clear the comment. |
 | `list_variables` | Query a cached function's prototype, edit count, parameters, and local variables by `address`. Defaults to the current address. |

@@ -20,6 +20,7 @@ fn Delta(comptime T: type) type {
 pub const Code = struct { address: u64, edits: Delta([]const Edit) };
 const Text = Delta([]const u8);
 const Annotation = Delta(Note);
+pub const Patch = Delta(?@import("arm_patch.zig").Entry);
 
 fn sameBookmark(left: Note, right: Note) bool {
     return left.marked == right.marked and eql(u8, left.label, right.label);
@@ -40,12 +41,22 @@ pub const Saved = struct {
     functions: []const Code,
     library: ?Text = null,
     globals: []const globals_edit.Change = &.{},
+    patch: ?Patch = null,
 
     fn validate(s: Saved, scratch: A, pages: *const @import("project.zig").Cache) !void {
         if (s.annotations.len > 1 or s.functions.len > @import("signatures.zig").max_count) return error.InvalidDatabase;
         // 桌面的一步只修改一类数据。
         const code = s.functions.len != 0;
-        if (s.globals.len > 0) {
+        if (s.patch) |patch| {
+            if (code or s.annotations.len != 0 or s.library != null or s.globals.len != 0 or
+                (patch.before == null and patch.after == null)) return error.InvalidDatabase;
+            for ([_]?@import("arm_patch.zig").Entry{ patch.before, patch.after }) |item| {
+                if (item) |p| try @import("arm_changes.zig").validateEntry(p, std.math.maxInt(u64));
+            }
+            if (patch.before) |before| if (patch.after) |after| {
+                if (before.address != after.address and !@import("arm_changes.zig").Store.sameMethod(before, after)) return error.InvalidDatabase;
+            };
+        } else if (s.globals.len > 0) {
             if (code or s.annotations.len != 0 or s.library != null or s.globals.len != 1) return error.InvalidDatabase;
             try s.globals[0].validateSaved();
         } else if (s.library != null) {
@@ -84,6 +95,7 @@ const Entry = struct {
     functions: []const Code,
     library: ?Text = null,
     globals: []const globals_edit.Change = &.{},
+    patch: ?Patch = null,
 
     fn create(gpa: A, data: Saved) !*Entry {
         const entry = try gpa.create(Entry);
@@ -106,6 +118,10 @@ const Entry = struct {
         const globals = try a.alloc(globals_edit.Change, data.globals.len);
         for (globals, data.globals) |*dest, change| dest.* = try change.clone(a);
         entry.globals = globals;
+        if (data.patch) |p| entry.patch = .{
+            .before = if (p.before) |old| try old.clone(a) else null,
+            .after = if (p.after) |new| try new.clone(a) else null,
+        };
         if (data.library) |lib| entry.library = .{ .before = try a.dupe(u8, lib.before), .after = try a.dupe(u8, lib.after) };
         return entry;
     }
@@ -158,12 +174,12 @@ pub const History = struct {
 
     pub fn at(h: *const History, index: usize) Saved {
         const item = h.entries[h.len - 1 - index];
-        return .{ .annotations = item.annotations, .functions = item.functions, .library = item.library, .globals = item.globals };
+        return .{ .annotations = item.annotations, .functions = item.functions, .library = item.library, .globals = item.globals, .patch = item.patch };
     }
 
     pub fn snapshot(h: *const History, a: A) ![]const Saved {
         const out = try a.alloc(Saved, h.len);
-        for (out, h.entries[0..h.len]) |*dest, item| dest.* = .{ .annotations = item.annotations, .functions = item.functions, .library = item.library, .globals = item.globals };
+        for (out, 0..) |*dest, i| dest.* = h.at(h.len - 1 - i);
         return out;
     }
 
@@ -330,6 +346,31 @@ pub const Transaction = struct {
     entry: *Entry,
     reverse: bool = false,
     origin: enum { mcp, desktop, restored, arguments, global_type, chat, rewind, archived } = .mcp,
+
+    pub fn forPatch(a: A, change: Patch) !Transaction {
+        return .{ .entry = try Entry.create(a, .{ .annotations = &.{}, .functions = &.{}, .patch = change }) };
+    }
+
+    pub fn patchChange(tx: Transaction) ?Patch {
+        const p = tx.entry.patch orelse return null;
+        return if (tx.reverse) .{ .before = p.after, .after = p.before } else p;
+    }
+
+    // Borrow the entries in a temporary stack for serialization. Only commit
+    // the real stack (and release evicted entries) after publication succeeds.
+    pub fn projectPatch(tx: Transaction, past: *History, future: *History) void {
+        if (tx.origin == .desktop) {
+            const from = if (tx.reverse) past else future;
+            from.len -= 1;
+        } else future.len = 0;
+        const to = if (tx.reverse) future else past;
+        if (to.len == to.entries.len) {
+            std.mem.copyForwards(*Entry, to.entries[0 .. to.len - 1], to.entries[1..]);
+            to.len -= 1;
+        }
+        to.entries[to.len] = tx.entry;
+        to.len += 1;
+    }
 
     pub fn fromChat(tx: *Transaction, w: *W, prior_type: []const u8) u64 {
         if (prior_type.len <= 4096) tx.entry.prior_type = tx.entry.arena.allocator().dupe(u8, prior_type) catch @panic("OOM");

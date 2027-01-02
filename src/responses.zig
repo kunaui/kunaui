@@ -26,7 +26,10 @@ const Request = struct {
     stream: bool,
     messages: []const Message,
     tools: ?[]const Tool = null,
+    reasoning_effort: ?Text = null,
 };
+
+const Reasoning = struct { effort: Text };
 
 // 只回传本轮所需的推理项、助手消息和调用。工具结果单独按 call_id 配对。
 pub const Summary = struct { type: Text = "summary_text", text: Text };
@@ -88,6 +91,7 @@ pub fn request(a: A, body: Text) ![]u8 {
     }
     const tools: ?Tools = if (source.tools) |list| .{ .list = list } else null;
     const include: ?[]const Text = if (tools != null) &.{"reasoning.encrypted_content"} else null;
+    const reasoning: ?Reasoning = if (source.reasoning_effort) |effort| .{ .effort = effort } else null;
     return std.json.Stringify.valueAlloc(a, .{
         .model = source.model,
         .stream = source.stream,
@@ -95,5 +99,6 @@ pub fn request(a: A, body: Text) ![]u8 {
         .input = input.items,
         .tools = tools,
         .include = include,
+        .reasoning = reasoning,
     }, .{ .emit_null_optional_fields = false });
 }

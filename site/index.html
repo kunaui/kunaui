@@ -4,28 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b10">
-  <title data-i18n="title">Kunaui · 原生桌面二进制分析工具</title>
-  <meta name="description" data-i18n="description" content="Kunaui 是一款支持 Linux、macOS 和 Windows 的二进制分析工具。按地址同步查看反汇编、伪代码、控制流图和原始字节，下载桌面版或从源码构建。">
+  <title data-i18n="title">Kunaui · 直接编辑伪代码，生成 ARM64 二进制补丁</title>
+  <meta name="description" data-i18n="description" content="用 Kunaui 修改一行伪代码或整个函数，预览 ARM64 汇编，应用后自动重新反编译。支持 Android ELF64 和未加密的 iOS Mach-O，导出副本并保留原文件。">
   <link rel="canonical" href="https://kunaui.comi.ren/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Kunaui">
   <meta property="og:url" content="https://kunaui.comi.ren/">
   <meta property="og:locale" data-i18n="locale" content="zh_CN">
   <meta property="og:locale:alternate" data-i18n="alternateLocale" content="en_US">
-  <meta property="og:title" data-i18n="title" content="Kunaui · 原生桌面二进制分析工具">
-  <meta property="og:description" data-i18n="summary" content="在同一地址核对反汇编、伪代码、控制流图和原始字节。支持 Linux、macOS 和 Windows。">
-  <meta property="og:image" content="https://kunaui.comi.ren/assets/workspace.webp">
+  <meta property="og:title" data-i18n="title" content="Kunaui · 直接编辑伪代码，生成 ARM64 二进制补丁">
+  <meta property="og:description" data-i18n="summary" content="修改一行伪代码或整个函数，预览 ARM64 指令，再从补丁后的机器码重新反编译。导出副本，保留原文件。">
+  <meta property="og:image" content="https://kunaui.comi.ren/assets/patch-preview.webp">
   <meta property="og:image:type" content="image/webp">
-  <meta property="og:image:width" content="2400">
-  <meta property="og:image:height" content="1560">
-  <meta property="og:image:alt" data-i18n="splitAlt" content="Kunaui 分屏工作区同时显示反汇编、伪代码和十六进制视图">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="800">
+  <meta property="og:image:alt" data-i18n="previewAlt" content="Kunaui 编辑器中将 near_leaf 改为返回 1，汇编预览显示 mov w0, #1 和 ret">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" data-i18n="title" content="Kunaui · 原生桌面二进制分析工具">
-  <meta name="twitter:description" data-i18n="summary" content="在同一地址核对反汇编、伪代码、控制流图和原始字节。支持 Linux、macOS 和 Windows。">
-  <meta name="twitter:image" content="https://kunaui.comi.ren/assets/workspace.webp">
-  <meta name="twitter:image:alt" data-i18n="splitAlt" content="Kunaui 分屏工作区同时显示反汇编、伪代码和十六进制视图">
+  <meta name="twitter:title" data-i18n="title" content="Kunaui · 直接编辑伪代码，生成 ARM64 二进制补丁">
+  <meta name="twitter:description" data-i18n="summary" content="修改一行伪代码或整个函数，预览 ARM64 指令，再从补丁后的机器码重新反编译。导出副本，保留原文件。">
+  <meta name="twitter:image" content="https://kunaui.comi.ren/assets/patch-preview.webp">
+  <meta name="twitter:image:alt" data-i18n="previewAlt" content="Kunaui 编辑器中将 near_leaf 改为返回 1，汇编预览显示 mov w0, #1 和 ret">
   <link rel="icon" href="assets/kunaui.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="home.css?v=6">
+  <link rel="stylesheet" href="responsive.css?v=5">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -33,9 +35,9 @@
       "name": "Kunaui",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": ["Linux", "macOS", "Windows"],
-      "description": "在同一地址核对反汇编、伪代码、控制流图和原始字节。支持 Linux、macOS 和 Windows。",
+      "description": "修改一行伪代码或整个函数，预览 ARM64 指令，再从补丁后的机器码重新反编译。导出副本，保留原文件。",
       "license": "./assets/kunaui-license.txt",
-      "screenshot": "./assets/workspace.webp"
+      "screenshot": ["./assets/patch-preview.webp", "./assets/patch-result.webp", "./assets/workspace.webp"]
     }
   </script>
 </head>
@@ -56,6 +58,7 @@
       <span>Kunaui</span>
     </a>
     <nav class="desktop-nav" data-label="nav" aria-label="主导航">
+      <a href="#patch" data-i18n="patchNav">伪代码补丁</a>
       <a href="#overview" data-i18n="overview">概览</a>
       <a href="#workspace" data-i18n="workspace">工作区</a>
       <a href="#quickstart" data-i18n="quickstart">快速开始</a>
@@ -71,10 +74,11 @@
   </header>
   <div class="mobile-menu" id="mobile-menu" data-mobile-menu aria-hidden="true" inert>
     <nav data-label="mobileNav" aria-label="移动端主导航">
-      <a href="#overview" data-i18n="overview">概览 <span aria-hidden="true">01</span></a>
-      <a href="#workspace" data-i18n="workspace">工作区 <span aria-hidden="true">02</span></a>
-      <a href="#quickstart" data-i18n="quickstart">快速开始 <span aria-hidden="true">03</span></a>
-      <a href="#faq" data-i18n="faq">常见问题 <span aria-hidden="true">04</span></a>
+      <a href="#patch" data-i18n="patchNav">伪代码补丁 <span aria-hidden="true">01</span></a>
+      <a href="#overview" data-i18n="overview">概览 <span aria-hidden="true">02</span></a>
+      <a href="#workspace" data-i18n="workspace">工作区 <span aria-hidden="true">03</span></a>
+      <a href="#quickstart" data-i18n="quickstart">快速开始 <span aria-hidden="true">04</span></a>
+      <a href="#faq" data-i18n="faq">常见问题 <span aria-hidden="true">05</span></a>
     </nav>
     <p data-i18n="about">基于 nanoui 的原生桌面二进制分析工具。</p>
   </div>
@@ -82,43 +86,71 @@
   <main id="main">
     <section class="hero section-shell" id="top" data-reveal>
       <div class="hero-copy">
-        <p class="eyebrow" data-i18n="eyebrow"><span class="status-dot"></span>原生二进制分析工作区</p>
-        <h1 data-i18n="heroTitle">从机器码出发，<br><span data-i18n="heroAccent">读懂程序逻辑。</span></h1>
-        <p class="hero-text" data-i18n="heroText">在 Kunaui 中选中一个地址，同时查看对应的反汇编、伪代码、控制流图和原始字节。</p>
+        <p class="eyebrow" data-i18n="eyebrow"><span class="status-dot"></span>Android 与 iOS · ARM64 二进制分析</p>
+        <h1 class="heading-1" data-i18n="heroTitle">直接改伪代码，<br><span data-i18n="heroAccent">生成二进制补丁。</span></h1>
+        <p class="hero-text" data-i18n="heroText">在 Kunaui 里改一行返回值，或重写整个函数。先预览 ARM64 汇编，再应用补丁，核对重新反编译的结果。</p>
         <div class="hero-actions">
           <a class="button button-primary" href="#quickstart" data-i18n="download">下载 Kunaui <svg aria-hidden="true"><use href="#download"></use></svg></a>
-          <a class="text-link" href="#workspace" data-i18n="viewWorkspace">查看工作区 <svg aria-hidden="true"><use href="#arrow-right"></use></svg></a>
+          <a class="text-link" href="#patch" data-i18n="viewPatch">查看补丁示例 <svg aria-hidden="true"><use href="#arrow-right"></use></svg></a>
         </div>
         <div class="proof-line"><span data-i18n="supported">支持</span><strong>Linux</strong><i></i><strong>macOS</strong><i></i><strong>Windows</strong><span>·</span><a href="https://github.com/kunaui/kunaui/blob/main/README.md" data-guide data-i18n="guide">使用指南</a></div>
       </div>
-      <div class="hero-art" data-label="heroArt" aria-label="Kunaui 示意图，函数 joined 的反汇编与伪代码同步高亮" role="img">
-        <div class="art-glow"></div>
-        <div class="circuit circuit-one"></div><div class="circuit circuit-two"></div>
-        <div class="chip-card">
-          <div class="chip-top"><span class="chip-dot"></span><span data-i18n="analysis">分析 / joined</span><span class="chip-code">0x1000</span></div>
-          <div class="chip-body">
-            <div class="chip-column chip-column-left">
-              <span class="chip-label" data-i18n="functions">函数</span>
-              <b>joined</b><small>0x00001000</small><b>wide_zero</b><small>0x0000102c</small><b>atomic_status</b><small>0x00001055</small>
-            </div>
-            <div class="chip-column chip-column-code">
-              <span class="chip-label" data-i18n="disassembly">反汇编</span>
-              <p><em>00001000</em> SUB RSP, 0x8</p><p><em>00001004</em> MOV ECX, EDI</p><p class="active-line"><em>00001008</em> TEST ECX, ECX</p><p><em>0000100A</em> JZ 0x1011</p><p><em>0000100C</em> MOV EDI, 0x1</p><p><em>00001013</em> CALL qword ptr</p><p><em>00001022</em> MOV EAX, 0x29</p>
-            </div>
-            <div class="chip-column chip-column-code chip-pseudo">
-              <span class="chip-label" data-i18n="pseudocode">伪代码</span>
-              <p><em>01</em> unsigned long joined(int a0)</p><p><em>02</em> {</p><p><em>03</em> &nbsp;&nbsp;int status;</p><p class="active-line"><em>05</em> &nbsp;&nbsp;status = (a0) ? 1 : 0;</p><p><em>06</em> &nbsp;&nbsp;return 0x29;</p><p><em>07</em> }</p>
-            </div>
-          </div>
-          <div class="chip-bottom"><span data-i18n="syncGroup">同步组 A</span><span data-i18n="views">3 个视图</span><span data-i18n="bytes">44 字节</span></div>
+      <figure class="patch-sample">
+        <figcaption class="sample-heading"><span>leaf.so <span aria-hidden="true">/</span> <strong>near_leaf</strong></span><code>0x380</code></figcaption>
+        <div class="sample-code">
+          <div class="sample-row"><span class="caption-1" data-i18n="pseudoDiff">伪代码改动</span><span class="caption-2">C</span></div>
+          <code><span class="signature">int</span> near_leaf(<span class="signature">int</span> x) {</code>
+          <code>  int v1 = x + 2; if (x) v1 = x;</code>
+          <del><code>  return v1;</code></del>
+          <ins><code>  return <b>1</b>;</code></ins>
+          <code>}</code>
         </div>
-        <div class="art-caption" data-i18n="caption"><span class="caption-dot"></span>同一函数，两种视图</div>
-      </div>
+        <div class="sample-code sample-asm">
+          <div class="sample-row"><span class="caption-1" data-i18n="generated">编译结果</span><span class="caption-2">ARM64</span></div>
+          <code><span>0x380</span><b>mov</b> w0, #1<samp>52800020</samp></code>
+          <code><span>0x384</span><b>ret</b><samp>D65F03C0</samp></code>
+        </div>
+        <div class="sample-summary"><span class="caption-1" data-i18n="inPlace">原地替换</span><code>28 B → <b>8 B</b> + 5 NOP</code></div>
+      </figure>
     </section>
 
-    <section class="tagline-section section-shell" data-reveal>
-      <p class="section-kicker" data-i18n="taglineKicker">窗格同步</p>
-      <h2 class="tagline" data-tagline><span class="tagline-word is-visible" data-i18n="tagline">选中一条指令，</span><br><span class="tagline-word is-visible" data-i18n="taglineEnd">对照它的伪代码和字节。</span></h2>
+    <section class="patch section-shell" id="patch" data-reveal>
+      <p class="section-kicker" data-i18n="patchKicker">示例补丁 · leaf.so</p>
+      <h2 class="tagline heading-2" data-tagline><span data-i18n="tagline">改一行返回值，</span><br><span data-i18n="taglineEnd">看哪些指令消失了。</span></h2>
+      <div class="workspace-stage patch-stage">
+        <div class="stage-visual" role="tabpanel" id="patch-panel" aria-labelledby="tab-preview" tabindex="0">
+          <a class="stage-frame" href="assets/patch-preview.webp" target="_blank" rel="noopener">
+            <img src="assets/patch-preview.webp" alt="Kunaui 编辑器中将 near_leaf 改为返回 1，汇编预览显示 mov w0, #1 和 ret" width="1280" height="800" loading="lazy" data-stage-image>
+          </a>
+          <div class="stage-meta"><span data-i18n="fullImage">点击截图查看原图</span><span data-stage-label>编译预览</span></div>
+        </div>
+        <div class="patch-steps">
+          <p class="body-3" data-i18n="editStep">按 F5 打开伪代码。用 Alt+E 修改当前行，或用 Alt+Shift+E 编辑整个函数。这里把返回值从变量 v1 改成了常量 1。</p>
+          <div class="stage-controls" role="tablist" data-label="patchTabs" aria-label="补丁实测截图">
+            <button class="stage-tab is-active" id="tab-preview" type="button" role="tab" aria-selected="true" aria-controls="patch-panel" data-stage="0" data-image="assets/patch-preview.webp" data-alt="previewAlt">
+              <span aria-hidden="true">01</span><strong data-i18n="previewTitle">编译预览</strong><small data-i18n="previewText">整函数编辑时按 Ctrl+Enter。编译器消除了无用分支，新指令只占 8 字节，剩余 20 字节用 NOP 填充。</small><svg aria-hidden="true"><use href="#arrow-up-right"></use></svg>
+            </button>
+            <button class="stage-tab" id="tab-result" type="button" role="tab" aria-selected="false" aria-controls="patch-panel" tabindex="-1" data-stage="1" data-image="assets/patch-result.webp" data-alt="resultAlt">
+              <span aria-hidden="true">02</span><strong data-i18n="resultTitle">应用后重新反编译</strong><small data-i18n="resultText">应用后，F5 自动从新机器码生成伪代码。对照左侧汇编，可以看到函数只剩一条返回语句。</small><svg aria-hidden="true"><use href="#arrow-up-right"></use></svg>
+            </button>
+          </div>
+          <p class="body-3 patch-detail" data-patch-detail aria-live="polite"></p>
+          <p class="body-3" data-i18n="exportStep">补丁保存在数据库中，可撤销或重做。按 Ctrl+P 导出二进制副本，原文件保持不变。</p>
+        </div>
+      </div>
+      <article class="feature-detail" data-reveal>
+        <div>
+          <p class="section-kicker" data-i18n="growthKicker">自动扩容</p>
+          <h3 class="heading-4" data-i18n="growthTitle">编译后的指令比原来长？</h3>
+          <p class="body-3" data-i18n="growthText">如果上例的 28 字节放不下新指令，按提示给扩容段起个名字。Kunaui 会把新代码放进可执行段，自动生成跳转指令。应用前可以在汇编预览里核对目标地址。</p>
+        </div>
+        <dl>
+          <dt data-i18n="growthInline">局部修改</dt>
+          <dd class="body-3" data-i18n="growthInlineText">从修改处跳到新代码，执行完再跳回被替换区域后面的第一条指令。</dd>
+          <dt data-i18n="growthWhole">整函数替换</dt>
+          <dd class="body-3" data-i18n="growthWholeText">原函数入口跳到新函数体。新函数执行完直接返回调用方。</dd>
+        </dl>
+      </article>
     </section>
 
     <section class="overview section-shell" id="overview" data-reveal>
@@ -153,14 +185,14 @@
       <div class="workspace-head">
         <div>
           <p class="section-kicker" data-i18n="workspaceKicker">工作区预览</p>
-          <h2 data-i18n="workspaceTitle">对照同一地址的不同视图</h2>
+          <h2 data-i18n="workspaceTitle">分屏看代码，切换标签比版本</h2>
         </div>
         <p class="workspace-note" data-i18n="workspaceNote">以下截图来自 Kunaui 的离屏预览。</p>
       </div>
       <div class="workspace-stage">
         <div class="stage-visual" role="tabpanel" id="stage-panel" aria-labelledby="tab-split" tabindex="0">
           <div class="stage-frame"><img src="assets/workspace.webp" alt="Kunaui 分屏工作区同时显示反汇编、伪代码和十六进制视图" width="2400" height="1560" data-stage-image></div>
-          <div class="stage-meta"><span data-stage-count>01 / 03</span><span data-stage-label>分屏工作区</span></div>
+          <div class="stage-meta"><span data-stage-count>01 / 04</span><span data-stage-label>分屏工作区</span></div>
         </div>
         <div class="stage-controls" role="tablist" data-label="stageNav" aria-label="工作区截图">
           <button class="stage-tab is-active" id="tab-split" type="button" role="tab" aria-selected="true" aria-controls="stage-panel" data-stage="0" data-image="assets/workspace.webp" data-alt="splitAlt">
@@ -172,8 +204,28 @@
           <button class="stage-tab" id="tab-hex" type="button" role="tab" aria-selected="false" aria-controls="stage-panel" tabindex="-1" data-stage="2" data-image="assets/hex.webp" data-alt="hexAlt">
             <span aria-hidden="true">03</span><strong data-i18n="hexTitle">十六进制视图</strong><small data-i18n="hexText">核对地址对应的原始字节</small><svg aria-hidden="true"><use href="#arrow-up-right"></use></svg>
           </button>
+          <button class="stage-tab" id="tab-projects" type="button" role="tab" aria-selected="false" aria-controls="stage-panel" tabindex="-1" data-stage="3" data-image="assets/project-tabs.webp" data-alt="projectsAlt">
+            <span aria-hidden="true">04</span><strong data-i18n="projectsTitle">多项目标签页</strong><small data-i18n="projectsText">在同一窗口切换新旧两个版本的数据库</small><svg aria-hidden="true"><use href="#arrow-up-right"></use></svg>
+          </button>
         </div>
       </div>
+      <article class="feature-detail" id="mcp" data-reveal>
+        <div>
+          <p class="section-kicker" data-i18n="mcpKicker">MCP 连接</p>
+          <h3 class="heading-4" data-i18n="mcpTitle">让 AI 对比两个版本的函数</h3>
+          <p class="body-3" data-i18n="mcpSetup">按 Ctrl+Alt+Shift+M，在默认连接名 main 下开启服务。将下面的命令填入 MCP 客户端，连接时就能读取当前显示的 .kdb，无需填写文件路径。</p>
+          <div class="code-block">
+            <code><span>$</span> kunaui --mcp</code>
+            <button type="button" class="copy-button" data-copy="kunaui --mcp" data-label="copyMcp" aria-label="复制 MCP 连接命令"><svg aria-hidden="true"><use href="#copy"></use></svg><span aria-live="polite" data-i18n="copy">复制</span></button>
+          </div>
+        </div>
+        <dl>
+          <dt data-i18n="projectTabsHeading">一个窗口，多个项目标签</dt>
+          <dd class="body-3" data-i18n="projectTabsBody">按 Ctrl+Shift+N 新建标签，再按 Ctrl+O 打开另一版 .kdb。每个项目独立保留浏览位置、标注和 AI 对话。</dd>
+          <dt data-i18n="comparisonHeading">跨库只读对比</dt>
+          <dd class="body-3" data-i18n="comparisonBody">让 AI 找出地址移动的函数，再核对两版的反汇编。MCP 客户端可以只读查询同一窗口其他标签中的缓存，切换查询目标不会打断你正在看的代码。</dd>
+        </dl>
+      </article>
     </section>
 
     <section class="quickstart section-shell" id="quickstart" data-reveal>
@@ -244,9 +296,17 @@
     </section>
 
     <section class="faq section-shell" id="faq" data-reveal itemscope itemtype="https://schema.org/FAQPage">
-      <div class="faq-heading"><p class="section-kicker" data-i18n="faq">常见问题</p><h2 data-i18n="faqTitle">构建、数据与隐私</h2></div>
+      <div class="faq-heading"><p class="section-kicker" data-i18n="faq">常见问题</p><h2 data-i18n="faqTitle">补丁、构建与隐私</h2></div>
       <div class="faq-list">
         <details open itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+          <summary><b itemprop="name" data-i18n="formatQuestion">哪些文件支持直接编辑伪代码？</b><span aria-hidden="true">+</span></summary>
+          <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer"><p itemprop="text" data-i18n="formatAnswer">支持 ARM64 的 Android ELF64 和未加密的 iOS Mach-O。整函数编译需要本机安装 Clang。请核实反编译推断的类型和函数签名，必要时补充声明。导出的二进制文件可能需要另行签名。</p></div>
+        </details>
+        <details itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+          <summary><b itemprop="name" data-i18n="spaceQuestion">修改后代码放不下怎么办？</b><span aria-hidden="true">+</span></summary>
+          <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer"><p itemprop="text" data-i18n="spaceAnswer">能原地替换时无需填写段名，剩余空间用 NOP 填充。新指令超出可用空间时，请填写扩容段名。Kunaui 会把新代码放入可执行段，从原位置跳转过去。若文件布局或跳转距离不允许安全扩容，预览会说明原因。</p></div>
+        </details>
+        <details itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
           <summary><b itemprop="name" data-i18n="kunaQuestion">需要单独下载 Kuna 吗？</b><span aria-hidden="true">+</span></summary>
           <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer"><p itemprop="text" data-i18n="kunaAnswer">不需要。Kunaui 仓库包含 Kuna 引擎源码、SLEIGH 处理器规格和测试样本。</p></div>
         </details>
@@ -267,8 +327,8 @@
           <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer"><p itemprop="text" data-i18n="layoutAnswer">可以。将布局、同步组和编辑历史保存到 .kdb 后，重新打开数据库即可继续工作。</p></div>
         </details>
         <details itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
-          <summary><b itemprop="name" data-i18n="editQuestion">修改伪代码后还能重新反编译吗？</b><span aria-hidden="true">+</span></summary>
-          <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer"><p itemprop="text" data-i18n="editAnswer">可以，重新反编译需要原始文件。离线时仍可修改标注、查看和撤销编辑。</p></div>
+          <summary><b itemprop="name" data-i18n="editQuestion">为什么应用后看到的伪代码和编辑稿不同？</b><span aria-hidden="true">+</span></summary>
+          <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer"><p itemprop="text" data-i18n="editAnswer">F5 显示补丁机器码的反编译结果，编译器可能已经移除了无用变量和分支。按 Alt+Shift+E 可继续编辑保存的源码稿。重新反编译需要原文件。</p></div>
         </details>
       </div>
     </section>
@@ -300,6 +360,6 @@
       <span data-i18n="licenseText">Kunaui 使用 AGPL 3.0 许可证 · Kuna 使用 Apache 2.0 许可证</span>
     </div>
   </footer>
-  <script src="script.js?v=3"></script>
+  <script src="script.js?v=6"></script>
 </body>
 </html>

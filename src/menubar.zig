@@ -8,13 +8,13 @@ const C = ui.Context;
 const Group = struct { title: []const u8, items: []const A, direct: ?A = null };
 const groups = [_]Group{
     .{ .title = "文件", .items = &.{ .open, .recent, .home, .overview, .resume_session, .save, .save_as, .export_code, .export_output, .db_diff, .backup, .recovery, .relink, .quit } },
-    .{ .title = "编辑", .items = &.{ .undo, .redo, .edit_history, .copy, .rename, .local_label, .retype, .expr_cast, .union_choice, .arm_inline, .arm_edit, .patches, .make_function, .bounds, .remove_function, .make_code, .define_data, .undefine, .offset_view, .comment, .inline_comment, .mark, .line_mark, .bookmarks, .types, .structures } },
+    .{ .title = "编辑", .items = &.{ .undo, .redo, .edit_history, .copy, .rename, .local_label, .retype, .expr_cast, .union_choice, .arm_inline, .arm_edit, .pseudo_patch, .patches, .make_function, .bounds, .remove_function, .make_code, .define_data, .undefine, .offset_view, .comment, .inline_comment, .mark, .line_mark, .bookmarks, .types, .structures } },
     .{ .title = "搜索", .items = &.{ .find, .byte_search, .byte_next, .listing_search, .find_next, .find_previous, .fields, .usages, .filter, .function_filters, .strings } },
     .{ .title = "跳转", .items = &.{ .jump, .back, .forward, .follow, .refs, .xref_graph, .previous_bookmark, .next_bookmark, .next, .prev, .taken, .fallthrough, .block_back, .block_forward, .previous_mapping, .next_mapping } },
     .{ .title = "视图", .items = &.{ .graph, .fold, .expand_source, .simplify, .pseudo, .pcode, .toggle, .continuous, .hex, .inspect_bytes, .split, .sync_scroll, .notes, .imports, .exports, .sections, .symbols, .names, .globals } },
     .{ .title = "分析", .items = &.{ .tasks, .review, .colors, .calls, .tree, .paths, .switches, .indirect, .abi_evidence, .lifetime, .data_flow, .compare, .source_diff, .signatures, .recover_proto, .arguments, .reanalyze, .pointer_guess, .split_local, .merge_local, .groups, .function_tree, .memory, .il2cpp, .il2cpp_diagnostics, .il2cpp_diff, .vtables, .objc } },
     .{ .title = "调试", .items = &.{ .debugger, .debug_resume, .debug_pause, .debug_into, .debug_over, .debug_out, .debug_break, .debug_detach } },
-    .{ .title = "窗口", .items = &.{ .new_tab, .close_tab, .next_tab, .prev_tab, .tab_split, .sidebar, .layouts, .variables, .frame, .xref_dock, .output, .chat, .evidence, .selection_explain, .new_window } },
+    .{ .title = "窗口", .items = &.{ .new_project_tab, .close_project_tab, .next_project_tab, .prev_project_tab, .new_tab, .close_tab, .next_tab, .prev_tab, .tab_split, .sidebar, .layouts, .variables, .frame, .xref_dock, .output, .chat, .evidence, .selection_explain, .new_window } },
     .{ .title = "选项", .direct = .settings, .items = &.{ .settings, .help, .theme, .fonts, .adrl, .data_lines, .toolbar, .mcp, .palette } },
 };
 const height = 30;
@@ -147,6 +147,8 @@ fn enabled(w: *W, a: A) bool {
         .il2cpp_diagnostics, .il2cpp_diff => return w.il2cpp.metadata != null and w.loading != .functions,
         .settings => return w.windows != null and w.windows.?.app != null,
         .new_window => return w.windows != null,
+        .new_project_tab => return w.host != null,
+        .close_project_tab, .prev_project_tab, .next_project_tab => return if (w.host) |host| host.items.items.len > 1 else false,
         .resume_session => return @import("resume.zig").count(w) > 0,
         else => if (w.inventory == null or w.loading == .functions) return false,
     }
@@ -197,6 +199,7 @@ fn enabled(w: *W, a: A) bool {
         .export_output => w.output.canExport(w),
         .split => w.panels.wide,
         .frame => @import("variables.zig").eligible(w),
+        .pseudo_patch => @import("pseudo_patch.zig").available(w),
         .arm_edit => @import("arm_edit.zig").eligible(w),
         .debugger, .debug_resume, .debug_pause, .debug_into, .debug_over, .debug_out, .debug_break, .debug_detach => @import("debug_ui.zig").available(w, a),
         .line_mark => @import("gutter_marks.zig").available(w),

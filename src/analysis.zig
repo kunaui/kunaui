@@ -30,7 +30,15 @@ pub fn view(w: *W, c: *C) void {
         return content(w, c, width, true);
     }
     // 同一帧内固定顺序，换边不重建列表和主视图的滚动状态。
-    if (w.layouts.hidden) return content(w, c, width, false);
+    if (w.layouts.hidden) {
+        const right = w.layouts.sidebar_right;
+        if (right) content(w, c, width - 32, false);
+        const rail = ui.div(c).column().w(32).hFull().bg(v.panel).itemsCenter().py(5);
+        if (v.tool(c, if (right) "chevron.left" else "chevron.right", "展开函数列表", true)) w.layouts.toggle(w, c);
+        rail.end();
+        if (!right) content(w, c, width - 32, false);
+        return;
+    }
     const right = w.layouts.sidebar_right;
     const side = w.layouts.width(width);
     const available = width - side - 1;
@@ -479,6 +487,7 @@ fn listingBody(w: *W, c: *C, page: *kuna.Snapshot, offset: f32, bytes: bool) boo
         const line = ui.div(c).row().h(row_height).w(width).itemsCenter().bg(bg).hover(if (highlighted) v.selected else if (related) v.hover else v.panel);
         defer line.end();
         @import("mcp_live.zig").gutter(w, c, page, i, pair != null, if (related) 14 else row_height, if (breakpoint) v.red else if (at_pc) v.gold else null, if (active) v.accent else if (occurrence) v.gold else if (related) v.blue else v.bg.alpha(0));
+        if (kind == .pseudocode and @import("arm_inline.zig").draw(w, c, page, i, active, style, list_id)) continue;
         const secondary = (kind == .assembly or kind == .pseudocode) and menu.open(w, c, line, kind, i);
         const clicked = selection.click(w, c, page, row, line, secondary);
         if (clicked) {
@@ -523,10 +532,7 @@ fn listingBody(w: *W, c: *C, page: *kuna.Snapshot, offset: f32, bytes: bool) boo
                 operand.end();
                 @import("local_label.zig").caption(c, n);
                 if (pair != null) @import("local_label.zig").caption(c, w.book.at(ins.address + 4));
-                if (modified) {
-                    if (patches.find(ins.address)) |p| v.mono(c, c.print("  → {s}", .{p.text}), 12, v.gold);
-                    if (pair != null) if (patches.find(ins.address + 4)) |p| v.mono(c, c.print("  +4 → {s}", .{p.text}), 12, v.gold);
-                }
+                if (modified) v.text(c, "  已修改", 12, v.gold);
                 if (dest) |target| {
                     const action = assembly.link(w, c, target, i, secondary);
                     if (action != .none or (clicked and !secondary and c.input.click_count == 2 and target.matches(w.operand))) {

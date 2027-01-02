@@ -14,11 +14,18 @@ pub const State = struct {
 
     // 保存任务不能借用可能被下一次编辑释放的记录。
     pub fn encode(self: *const State, a: std.mem.Allocator) !?[]const u8 {
-        if (self.past.len + self.future.len + self.agent.len == 0) return null;
+        return self.encodePending(a, null);
+    }
+
+    pub fn encodePending(self: *const State, a: std.mem.Allocator, pending: ?core.Transaction) !?[]const u8 {
+        var past = self.past;
+        var future = self.future;
+        if (pending) |tx| tx.projectPatch(&past, &future);
+        if (past.len + future.len + self.agent.len == 0) return null;
         const data = Saved{
-            .past = try self.past.snapshot(a),
-            .future = try self.future.snapshot(a),
-            .agent = try self.agent.snapshot(a, &self.past, &self.future),
+            .past = try past.snapshot(a),
+            .future = try future.snapshot(a),
+            .agent = try self.agent.snapshot(a, &past, &future),
         };
         return try std.json.Stringify.valueAlloc(a, data, .{});
     }
@@ -95,6 +102,7 @@ pub fn run(w: *W, redo: bool) void {
         return w.error_message.set("目标已被其他操作修改，保留当前内容。");
     };
     w.error_message.clear();
+    if (tx.patchChange() != null) return w.arm_edit.patches.replay(w, tx);
     if (!tx.needsSource()) return tx.commit(w);
     if (w.offline) {
         tx.abort();

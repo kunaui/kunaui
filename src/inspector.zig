@@ -15,7 +15,7 @@ pub fn heading(w: *W, c: *C, width: f32, compact: bool) void {
         const tab = ui.div(c).row().w(0).grow().h(28).center().gap(5).rounded(5).bg(if (active) v.bg else v.panel).hover(v.hover).control().clip();
         c.addA11y(tab.index, .tab, if (notes) "标注" else "函数", c.print("{d}", .{count}), active, true);
         defer tab.end();
-        if (width >= 286) ui.icon(c, if (notes) "bookmark" else "list.bullet", .{ .size = 14, .color = color });
+        if (width >= 316) ui.icon(c, if (notes) "bookmark" else "list.bullet", .{ .size = 14, .color = color });
         ui.text(c, if (notes) "标注" else "函数", .{ .size = 13, .weight = if (active) .semibold else .medium, .color = color });
         v.mono(c, c.print("{d}", .{count}), 11, v.faint);
         if (tab.clicked()) {
@@ -25,6 +25,7 @@ pub fn heading(w: *W, c: *C, width: f32, compact: bool) void {
         }
     }
     if (v.tool(c, "folder", w.keys.tip(c, "函数分组", .groups), !w.busy())) w.openDialog(.groups);
+    if (v.tool(c, if (w.layouts.sidebar_right) "chevron.right" else "chevron.left", "收起函数列表", true)) w.layouts.toggle(w, c);
 }
 
 pub fn list(w: *W, c: *C) void {

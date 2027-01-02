@@ -220,7 +220,7 @@ fn pane(w: *W, c: *C, index: usize, width: f32) Action {
     const loc = &tab.history[tab.cursor];
     const kind = loc.kind;
     const indexed = if (kind == .references) @import("strings.zig").indexed(w, loc.address, .peer) else null;
-    const page = indexed orelse w.pages.get(.{ .kind = kind, .address = if (kind.global()) 0 else loc.address }) orelse {
+    const raw_page = indexed orelse w.pages.get(.{ .kind = kind, .address = if (kind.global()) 0 else loc.address }) orelse {
         const box = ui.div(c).column().grow().wFull().center().gap(8);
         defer box.end();
         if (w.loading != null and sync.waiting(w, index)) {
@@ -231,9 +231,10 @@ fn pane(w: *W, c: *C, index: usize, width: f32) Action {
         if (v.button(c, "", "切换到此标签", "", false)) return .activate;
         return .none;
     };
+    const page = @import("patch_view.zig").page(w, raw_page);
     const preview = &w.tabs.previews[index];
     const focus = loc.focus orelse loc.address;
-    const source = if (kind == .assembly or kind == .graph) w.pages.get(.{ .kind = .pseudocode, .address = loc.address }) else null;
+    const source = if (kind == .assembly or kind == .graph) if (w.pages.get(.{ .kind = .pseudocode, .address = loc.address })) |raw| @import("patch_view.zig").page(w, raw) else null else null;
     const highlight = variables.Highlight.init(source, preview.cursor);
     if (kind == .graph) {
         if (preview.diagram.renderWithHighlight(c, page.blocks, w, focus, highlight)) |address| {

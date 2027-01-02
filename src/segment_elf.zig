@@ -123,12 +123,16 @@ pub fn plan(a: Allocator, io: Io, file: Io.File, size: u64, spec: seg.Spec) !seg
         (h.type != .DYN and h.type != .EXEC)) return error.UnsupportedFormat;
     if (h.ident.version != 1 or h.version != 1 or h.ehsize != @sizeOf(Elf.Ehdr) or
         h.phoff < h.ehsize or h.phentsize != @sizeOf(Elf.Phdr) or h.phnum == 0) return error.InvalidBinary;
+    if (spec.executable and h.machine != .AARCH64) return error.UnsupportedFormat;
     if (h.phnum == 0xffff) return error.UnsupportedFormat;
 
     // 表前预留一个 PT_PHDR，表尾分别映射只读程序头和独立数据页。
     const n: usize = h.phnum;
     if (n * @sizeOf(Elf.Phdr) > 65536) return error.NoHeaderSpace;
-    const storage = try a.alloc(Elf.Phdr, n + 3);
+    const rw = spec.data_size != 0;
+    const dynamic = spec.bindings.len != 0 or spec.pointers.len != 0;
+    const additional: usize = @as(usize, @intFromBool(rw)) + @as(usize, @intFromBool(dynamic));
+    const storage = try a.alloc(Elf.Phdr, n + 3 + additional);
     const original = storage[1..][0..n];
     try in.read(h.phoff, std.mem.sliceAsBytes(original));
     var phdr: ?*Elf.Phdr = null;
@@ -155,15 +159,35 @@ pub fn plan(a: Allocator, io: Io, file: Io.File, size: u64, spec: seg.Spec) !seg
     const table = if (phdr == null) storage else storage[1..];
     const phbytes = std.mem.sliceAsBytes(table);
     if (phbytes.len > 65536) return error.NoHeaderSpace;
-    const sh = try sections(a, in, h, spec.name);
+    var sh = try sections(a, in, h, spec.name);
+    const rx_index = sh.headers.len - 1;
+    if (rw) {
+        if (h.shnum >= 0xfeff) return error.NoHeaderSpace;
+        for (sh.headers) |s| if (std.mem.eql(u8, std.mem.sliceTo(sh.names[s.name..], 0), seg.data_name)) return error.DuplicateSegment;
+        sh.headers = try a.realloc(sh.headers, sh.headers.len + 1);
+        const data = &sh.headers[rx_index + 1];
+        @memset(std.mem.asBytes(data), 0);
+        data.name = @intCast(sh.names.len);
+        data.type = .PROGBITS;
+        data.flags.shf.ALLOC = true;
+        data.flags.shf.WRITE = true;
+        data.size = spec.data_size;
+        data.addralign = page;
+        sh.names = try std.mem.concat(a, u8, &.{ sh.names, seg.data_name ++ "\x00" });
+        sh.headers[h.shstrndx].size = sh.names.len;
+        h.shnum += 1;
+    }
     const shbytes = std.mem.sliceAsBytes(sh.headers);
+    const rela_name = ".rela.dyn\x00";
+    const reserved: usize = if (dynamic) @sizeOf(Elf.Shdr) + rela_name.len else 0;
 
     // 原表后常紧接 NOTE 等内容，整表移至文件尾，保留所有原映射。
     h.phoff = try aligned(size, page);
     h.phnum = @intCast(table.len);
     const phaddr = try aligned(end, page);
     const metadata = load(h.phoff, phaddr, phbytes.len, page, false);
-    table[table.len - 2] = metadata;
+    const rx = table.len - 1 - additional;
+    table[rx - 1] = metadata;
     const descriptor = phdr orelse &table[0];
     descriptor.* = metadata;
     descriptor.type = .PHDR;
@@ -171,22 +195,51 @@ pub fn plan(a: Allocator, io: Io, file: Io.File, size: u64, spec: seg.Spec) !seg
     h.shoff = try add(h.phoff, phbytes.len);
     const names_off = try add(h.shoff, shbytes.len);
     sh.headers[h.shstrndx].offset = names_off;
-    const offset = try aligned(try add(names_off, sh.names.len), page);
+    const offset = try aligned(try add(names_off, sh.names.len + reserved), page);
     const address = try aligned(try add(phaddr, phbytes.len), page);
     _ = try aligned(try add(address, spec.size), page);
-    table[table.len - 1] = load(offset, address, spec.size, page, spec.writable);
-    const data = &sh.headers[sh.headers.len - 1];
+    table[rx] = load(offset, address, spec.size, page, spec.writable);
+    table[rx].flags.X = spec.executable;
+    const data = &sh.headers[rx_index];
     data.flags.shf.ALLOC = true;
     data.flags.shf.WRITE = spec.writable;
+    data.flags.shf.EXECINSTR = spec.executable;
     data.addr = address;
     data.offset = offset;
     data.size = spec.size;
     data.addralign = page;
 
-    const writes = try a.alloc(seg.Write, 4);
+    var end_file = try add(offset, spec.size);
+    const writes = try a.alloc(seg.Write, if (dynamic) 6 else 4);
+    var plan_out: seg.Plan = .{ .address = address, .offset = offset, .writes = writes, .file_size = undefined };
+    if (rw) {
+        const section = &sh.headers[rx_index + 1];
+        section.addr = try aligned(try add(address, spec.size), page);
+        section.offset = try aligned(end_file, page);
+        _ = try add(section.addr, spec.data_size);
+        plan_out.data_address = section.addr;
+        plan_out.data_offset = section.offset;
+        table[rx + 1] = load(section.offset, section.addr, spec.data_size, page, true);
+        end_file = try add(section.offset, spec.data_size);
+        if (dynamic) {
+            var appended = std.mem.zeroes(Elf.Shdr);
+            end_file = try @import("method_elf.zig").bind(a, io, file, size, original, sh.headers, spec, table[rx].vaddr, &table[rx + 1], &table[rx + 2], writes[4..], &appended);
+            if (appended.type == .RELA) {
+                if (h.shnum >= 0xfeff) return error.NoHeaderSpace;
+                appended.name = @intCast(sh.names.len);
+                sh.headers = try a.realloc(sh.headers, sh.headers.len + 1);
+                sh.headers[h.shnum] = appended;
+                h.shnum += 1;
+                sh.names = try std.mem.concat(a, u8, &.{ sh.names, rela_name });
+                sh.headers[h.shstrndx].size = sh.names.len;
+                sh.headers[h.shstrndx].offset += @sizeOf(Elf.Shdr);
+            }
+        }
+    }
     writes[0] = .{ .offset = 0, .bytes = std.mem.asBytes(h) };
     writes[1] = .{ .offset = h.phoff, .bytes = phbytes };
-    writes[2] = .{ .offset = h.shoff, .bytes = shbytes };
-    writes[3] = .{ .offset = names_off, .bytes = sh.names };
-    return .{ .address = address, .offset = offset, .file_size = try add(offset, spec.size), .writes = writes };
+    writes[2] = .{ .offset = h.shoff, .bytes = std.mem.sliceAsBytes(sh.headers) };
+    writes[3] = .{ .offset = sh.headers[h.shstrndx].offset, .bytes = sh.names };
+    plan_out.file_size = end_file;
+    return plan_out;
 }

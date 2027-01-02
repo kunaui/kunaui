@@ -4,6 +4,10 @@ const source = @import("source.zig");
 
 // 类型库和参数只在子进程运行期间有效。
 pub fn analyze(scratch: std.mem.Allocator, io: Io, req: @import("kuna.zig").Request, library: source.Declarations) !std.process.RunResult {
+    return analyzeWithArgs(scratch, io, req, library, &.{});
+}
+
+pub fn analyzeWithArgs(scratch: std.mem.Allocator, io: Io, req: @import("kuna.zig").Request, library: source.Declarations, extra: []const []const u8) !std.process.RunResult {
     var args = std.heap.ArenaAllocator.init(scratch);
     defer args.deinit();
     const a = args.allocator();
@@ -16,7 +20,7 @@ pub fn analyze(scratch: std.mem.Allocator, io: Io, req: @import("kuna.zig").Requ
         .functions => &.{ exe, "--kuna-worker", "functions", req.path, "--json" },
         .assembly => &.{ exe, "--kuna-worker", "disassemble", req.path, span, "--as", "code", "--json" },
         .pseudocode => source.arguments(a, exe, req.path, addr, req.extent, req.edits, library) catch |err| {
-            if (err == error.LibraryTooLarge and library.automatic != null) return analyze(scratch, io, req, plain);
+            if (err == error.LibraryTooLarge and library.automatic != null) return analyzeWithArgs(scratch, io, req, plain, extra);
             return err;
         },
         .references => &.{ exe, "--kuna-worker", "xrefs", req.path, "--to", addr, "--json" },
@@ -26,12 +30,13 @@ pub fn analyze(scratch: std.mem.Allocator, io: Io, req: @import("kuna.zig").Requ
         .object => &.{ exe, "--kuna-worker", "gui-object", req.path },
         .calls => &.{ exe, "--kuna-worker", "gui-calls", req.path },
     };
-    const result = try run(scratch, io, base_argv, 64 * 1024 * 1024, 1024 * 1024, 150, req.slice);
+    const argv = if (extra.len == 0) base_argv else try std.mem.concat(a, []const u8, &.{ base_argv, extra });
+    const result = try run(scratch, io, argv, 64 * 1024 * 1024, 1024 * 1024, 150, req.slice);
     // 自动推导不能阻断原本能打开的函数，用户提交的断言仍然严格检查。
     if (library.automatic != null and !result.term.success() and std.mem.find(u8, result.stdout, "rejected") != null) {
         scratch.free(result.stdout);
         scratch.free(result.stderr);
-        return analyze(scratch, io, req, plain);
+        return analyzeWithArgs(scratch, io, req, plain, extra);
     }
     return result;
 }

@@ -40,6 +40,9 @@ const Layout = struct {
     vm_end: u64 = 0,
     file_end: u64 = 0,
     text_end: u64 = 0,
+    text_base: u64 = 0,
+    text_used: u64 = 0,
+    rx: bool = false,
     first_section: ?u64 = null,
     segments: u32 = 0,
     link_at: ?usize = null,
@@ -66,10 +69,13 @@ const Layout = struct {
         if (text) {
             if (s.fileoff != 0 or layout.text_end != 0) return error.UnsupportedFormat;
             layout.text_end = s.filesize;
+            layout.text_base = s.vmaddr;
+            layout.rx = s.initprot.EXEC and s.initprot.READ and !s.initprot.WRITE;
         }
         for (0..s.nsects) |i| {
             const sec = value(Section, cmd[@sizeOf(Segment) + i * @sizeOf(Section) ..]);
             if (sec.addr < s.vmaddr or try add(sec.addr, sec.size) > layout.vm_end) return error.InvalidBinary;
+            if (text) layout.text_used = @max(layout.text_used, sec.addr - s.vmaddr + sec.size);
             if (sec.isZerofill()) continue;
             if (sec.offset < s.fileoff or sec.offset > layout.file_end or sec.size > layout.file_end - sec.offset) return error.InvalidBinary;
             if (sec.addr - s.vmaddr != sec.offset - s.fileoff) return error.InvalidBinary;
@@ -95,7 +101,7 @@ fn inspectCommands(cmds: []u8, count: u32, size: u64, name: []const u8) !Layout 
     }
     if (at != cmds.len) return error.InvalidBinary;
     // 全零也可能是代码或数据，必须有文件节边界证明这里是头部填充。
-    if (header_size + cmds.len + extra > (layout.first_section orelse return error.NoHeaderSpace)) return error.NoHeaderSpace;
+    if (header_size + cmds.len > (layout.first_section orelse return error.NoHeaderSpace)) return error.InvalidBinary;
     return layout;
 }
 
@@ -105,9 +111,20 @@ const Move = struct {
     end: u64,
     span: u64,
     cut: ?u64 = null,
+    growth: u64 = 0,
+    added: u32 = 1,
+    header_growth: usize = extra,
 
     fn range(self: Move, offset: u64, len: u64) !void {
         if (offset < self.start or offset > self.end or len > self.end - offset) return error.InvalidBinary;
+    }
+
+    fn stream(self: Move, bytes: []const u8, pair: []u8) ![]const u8 {
+        const len = value(u32, pair[4..]);
+        const first = if (len == 0) self.start else value(u32, pair);
+        try self.range(first, len);
+        @memset(pair, 0);
+        return bytes[first - self.start ..][0..len];
     }
 
     fn adjust(self: Move, pair: []u8, unit: u32) !void {
@@ -118,7 +135,7 @@ const Move = struct {
         var delta = self.span;
         if (self.cut) |cut| {
             if (offset.* >= cut) {
-                delta += chain_growth;
+                delta += self.growth;
             } else if (offset.* + len > cut) return error.InvalidBinary;
         }
         offset.* = try small(offset.* + delta);
@@ -160,13 +177,25 @@ const Move = struct {
         }
         const cut = base + starts + entries_size;
         self.cut = self.start + cut;
+        self.growth = chain_growth;
         @memmove(bytes[cut + chain_growth ..], bytes[cut .. bytes.len - chain_growth]);
         @memset(bytes[cut..][0..chain_growth], 0);
-        field(u32, data[starts..]).* += 1;
+        field(u32, data[starts..]).* += self.added;
         imports.* += chain_growth;
         symbols.* += chain_growth;
         off.* = try small(off.* + self.span);
         len.* += chain_growth;
+    }
+
+    fn replace(self: *Move, a: std.mem.Allocator, bytes: *[]u8, pos: usize, old_len: usize, content: []const u8) !void {
+        if (content.len < old_len or pos > bytes.len or old_len > bytes.len - pos) return error.InvalidBinary;
+        if (self.cut == null) self.cut = self.start + pos;
+        const growth = content.len - old_len;
+        self.growth += growth;
+        const len = bytes.len;
+        bytes.* = try a.realloc(bytes.*, len + growth);
+        @memmove(bytes.*[pos + content.len ..], bytes.*[pos + old_len .. len]);
+        @memcpy(bytes.*[pos..][0..content.len], content);
     }
 
     fn update(self: Move, cmds: []u8, text_end: u64, page: u64) !void {
@@ -181,7 +210,7 @@ const Move = struct {
                         const link = field(Segment, cmd);
                         link.fileoff += self.span;
                         link.vmaddr = try add(s.vmaddr, self.span);
-                        if (self.cut != null) link.filesize += chain_growth;
+                        link.filesize += self.growth;
                         link.vmsize = @max(s.vmsize, try aligned(link.filesize, page));
                         _ = try add(link.vmaddr, link.vmsize);
                     }
@@ -216,14 +245,14 @@ const Move = struct {
                 .MAIN => {
                     if (cmd.len != 24) return error.InvalidBinary;
                     const entry = value(u64, cmd[8..]);
-                    if (entry < header_size + cmds.len + extra or entry >= text_end) return error.InvalidBinary;
+                    if (entry < header_size + cmds.len + self.header_growth or entry >= text_end) return error.InvalidBinary;
                 },
                 .ENCRYPTION_INFO_64 => {
                     if (cmd.len != 24) return error.InvalidBinary;
                     if (value(u32, cmd[16..]) != 0) return error.UnsupportedFormat;
                     const off = value(u32, cmd[8..]);
                     const len = value(u32, cmd[12..]);
-                    if (len > 0 and (off < header_size + cmds.len + extra or off > text_end or len > text_end - off)) return error.UnsupportedFormat;
+                    if (len > 0 and (off < header_size + cmds.len + self.header_growth or off > text_end or len > text_end - off)) return error.UnsupportedFormat;
                 },
                 .UUID, .BUILD_VERSION, .VERSION_MIN_MACOSX, .VERSION_MIN_IPHONEOS, .VERSION_MIN_TVOS, .VERSION_MIN_WATCHOS, .SOURCE_VERSION, .UNIXTHREAD, .THREAD, .ROUTINES_64, .RPATH, .LOAD_DYLINKER, .DYLD_ENVIRONMENT, .LOAD_DYLIB, .ID_DYLIB, .LOAD_WEAK_DYLIB, .REEXPORT_DYLIB, .LAZY_LOAD_DYLIB, .LOAD_UPWARD_DYLIB, .SUB_FRAMEWORK, .SUB_UMBRELLA, .SUB_CLIENT, .SUB_LIBRARY, .LINKER_OPTION => {},
                 else => return error.UnsupportedFormat,
@@ -232,13 +261,49 @@ const Move = struct {
     }
 };
 
-fn insert(cmds: []u8, at: usize, spec: seg.Spec, addr: u64, off: u64, span: u64) !void {
-    @memmove(cmds[at + extra ..], cmds[at .. cmds.len - extra]);
+fn padding(a: std.mem.Allocator, io: std.Io, file: std.Io.File, origin: u64, size: u64, spec: seg.Spec, layout: Layout, cmds: []u8) !seg.Plan {
+    if (!spec.executable or spec.bindings.len != 0 or spec.pointers.len != 0 or !layout.rx or layout.text_used == 0) return error.NoHeaderSpace;
+    var data_off: u64 = 0;
+    var data_addr: u64 = 0;
+    const off = try aligned(layout.text_used, 16);
+    if (layout.text_end -| off < spec.size) return error.NoHeaderSpace;
+    var remaining = cmds;
+    while (remaining.len != 0) {
+        const cmd = try command(remaining);
+        remaining = remaining[cmd.len..];
+        switch (value(m.LC, cmd)) {
+            .SEGMENT_64 => if (spec.data_size != 0) {
+                const s = value(Segment, cmd);
+                if (!std.mem.eql(u8, s.segName(), "__DATA") or s.nsects == 0 or !s.initprot.WRITE or !s.initprot.READ or s.initprot.EXEC) continue;
+                var used: u64 = 0;
+                for (0..s.nsects) |i| {
+                    const sec = value(Section, cmd[@sizeOf(Segment) + i * @sizeOf(Section) ..]);
+                    used = @max(used, sec.addr - s.vmaddr + sec.size);
+                }
+                const delta = try aligned(used, 16);
+                if (used == 0 or s.filesize -| delta < spec.data_size) continue;
+                data_off = s.fileoff + delta;
+                data_addr = s.vmaddr + delta;
+            },
+            .MAIN => if (cmd.len != 24 or value(u64, cmd[8..]) >= off) return error.NoHeaderSpace,
+            .ENCRYPTION_INFO_64 => if (cmd.len != 24 or value(u32, cmd[16..]) != 0) return error.UnsupportedFormat,
+            .UNIXTHREAD, .THREAD => return error.NoHeaderSpace,
+            else => {},
+        }
+    }
+    if (spec.data_size != 0 and (data_off == 0 or !std.mem.allEqual(u8, try seg.read(a, io, file, origin + data_off, spec.data_size), 0))) return error.NoHeaderSpace;
+    const bytes = try seg.read(a, io, file, origin + off, spec.size);
+    if (!std.mem.allEqual(u8, bytes, 0)) return error.NoHeaderSpace;
+    return .{ .address = try add(layout.text_base, off), .offset = off, .file_size = size, .writes = &.{}, .text_padding = true, .padding_size = spec.size, .data_address = data_addr, .data_offset = data_off, .data_padding = spec.data_size };
+}
+
+fn insert(cmds: []u8, at: usize, spec: seg.Spec, addr: u64, off: u64, span: u64, length: u32) !void {
+    @memmove(cmds[at + length ..], cmds[at .. cmds.len - length]);
     var name: [16]u8 = @splat(0);
     @memcpy(name[0..spec.name.len], spec.name);
-    const prot = m.vm_prot_t{ .READ = true, .WRITE = spec.writable };
+    const prot = m.vm_prot_t{ .READ = true, .WRITE = spec.writable, .EXEC = spec.executable };
     field(Segment, cmds[at..]).* = .{
-        .cmdsize = extra,
+        .cmdsize = length,
         .segname = name,
         .vmaddr = addr,
         .vmsize = span,
@@ -246,8 +311,9 @@ fn insert(cmds: []u8, at: usize, spec: seg.Spec, addr: u64, off: u64, span: u64)
         .filesize = span,
         .maxprot = prot,
         .initprot = prot,
-        .nsects = 1,
+        .nsects = @intFromBool(length == extra),
     };
+    if (length != extra) return;
     field(Section, cmds[at + @sizeOf(Segment) ..]).* = .{
         .sectname = name,
         .segname = name,
@@ -255,16 +321,22 @@ fn insert(cmds: []u8, at: usize, spec: seg.Spec, addr: u64, off: u64, span: u64)
         .size = spec.size,
         .offset = try small(off),
         .@"align" = 4,
+        .flags = if (spec.executable) m.S_ATTR_PURE_INSTRUCTIONS | m.S_ATTR_SOME_INSTRUCTIONS else m.S_REGULAR,
     };
 }
 
 pub fn plan(a: std.mem.Allocator, io: std.Io, file: std.Io.File, size: u64, spec: seg.Spec) !seg.Plan {
+    return planAt(a, io, file, 0, size, spec);
+}
+
+pub fn planAt(a: std.mem.Allocator, io: std.Io, file: std.Io.File, origin: u64, size: u64, spec: seg.Spec) !seg.Plan {
     if (@import("builtin").cpu.arch.endian() != .little) return error.UnsupportedFormat;
     if (size > std.math.maxInt(u32)) return error.AddressOverflow;
-    const hdr = try seg.read(a, io, file, 0, header_size);
+    const hdr = try seg.read(a, io, file, origin, header_size);
     const h = field(Header, hdr);
     if (h.magic != m.MH_MAGIC_64 or h.flags & m.MH_DYLIB_IN_CACHE != 0) return error.UnsupportedFormat;
     if (h.filetype != m.MH_EXECUTE and h.filetype != m.MH_DYLIB and h.filetype != m.MH_BUNDLE) return error.UnsupportedFormat;
+    if (spec.executable and h.cputype != m.CPU_TYPE_ARM64) return error.UnsupportedFormat;
     const page: u64 = switch (h.cputype) {
         m.CPU_TYPE_ARM64 => 16384,
         m.CPU_TYPE_X86_64 => 4096,
@@ -272,13 +344,49 @@ pub fn plan(a: std.mem.Allocator, io: std.Io, file: std.Io.File, size: u64, spec
     };
     if (h.sizeofcmds > 4 * 1024 * 1024) return error.UnsupportedFormat;
     if (h.ncmds > h.sizeofcmds / 8 or header_size + h.sizeofcmds > size) return error.InvalidBinary;
-    if (header_size + h.sizeofcmds + extra > size) return error.NoHeaderSpace;
-    const cmds = try seg.read(a, io, file, header_size, h.sizeofcmds + extra);
-    const old = cmds[0..h.sizeofcmds];
+    const old = try seg.read(a, io, file, origin + header_size, h.sizeofcmds);
     const layout = try inspectCommands(old, h.ncmds, size, spec.name);
-    if (!std.mem.allEqual(u8, cmds[old.len..], 0)) return error.NoHeaderSpace;
-    const span = try aligned(spec.size, page);
-    var move: Move = .{ .start = size, .end = size, .span = span };
+    const rw = spec.data_size != 0;
+    var imports = try @import("method_macho.zig").Imports.init(a, old, spec, value(u32, hdr[8..]) & 0xffffff == 2);
+    if (rw) _ = try inspectCommands(old, h.ncmds, size, seg.data_name);
+    const added: u32 = if (rw) 2 else 1;
+    const available = layout.first_section.? - header_size - old.len;
+    const cut = header_size + old.len;
+    const full = added * extra + imports.commands.items.len;
+    var length: u32 = if (spec.executable and full > available) @sizeOf(Segment) else extra;
+    var header_growth = added * length + imports.commands.items.len;
+    var shift: u64 = 0;
+    const rebuild = @import("macho_rebuild.zig");
+    var rebuilt: ?rebuild.Result = null;
+    if (spec.force_rebuild or header_growth > available or !std.mem.allEqual(u8, try seg.read(a, io, file, origin + cut, header_growth), 0)) {
+        if (!spec.executable) return error.NoHeaderSpace;
+        if (!spec.force_rebuild) {
+            if (padding(a, io, file, origin, size, spec, layout, old)) |p| return p else |err| if (err != error.NoHeaderSpace) return err;
+        }
+        if (!layout.rx or full + old.len > 4 * 1024 * 1024) return error.UnsupportedRebuild;
+        length = extra;
+        header_growth = full;
+        shift = try aligned(full, page);
+        rebuilt = try rebuild.prepare(a, io, file, origin, old, layout.text_base, layout.first_section.?, shift, layout.link_at);
+        if (spec.pointers.len != 0) {
+            const pointers = try a.dupe(@import("method_reloc.zig").Pointer, spec.pointers);
+            for (pointers) |*p| {
+                if (p.target.location == .image and p.target.value != layout.text_base) p.target.value = try add(p.target.value, shift);
+            }
+            imports.pointers = pointers;
+        }
+    }
+    const code_span = try aligned(spec.size, page);
+    const data_span = try aligned(spec.data_size, page);
+    const span = code_span + data_span;
+    var move: Move = .{ .start = size, .end = size, .span = span, .added = added, .header_growth = header_growth };
+    const fixups = spec.bindings.len + spec.pointers.len;
+    const edits: []const seg.Write = if (rebuilt) |r| r.edits else &.{};
+    const writes = try a.alloc(seg.Write, 5 + fixups + edits.len);
+    var slots: usize = 0;
+    const Stream = struct { off: u32, len: u32 };
+    var legacy: ?Stream = null;
+    var rebases: ?Stream = null;
     var addr: u64 = undefined;
     var off: u64 = undefined;
     var link_bytes: []u8 = &.{};
@@ -291,32 +399,85 @@ pub fn plan(a: std.mem.Allocator, io: std.Io, file: std.Io.File, size: u64, spec
         const len: usize = @intCast(link.filesize);
         const growth: usize = if (layout.chains != null) chain_growth else 0;
         link_bytes = try a.alloc(u8, len + growth);
-        if (try file.readPositionalAll(io, link_bytes[0..len], off) != len) return error.InvalidBinary;
-        if (layout.chains) |c| try move.expandChains(link_bytes, c, layout.segments);
+        move.end = off + len;
+        if (rebuilt) |r| {
+            @memcpy(link_bytes[0..len], r.link);
+        } else if (try file.readPositionalAll(io, link_bytes[0..len], origin + off) != len) return error.InvalidBinary;
+        imports.rx = addr;
+        if (layout.chains) |c| {
+            try move.expandChains(link_bytes, c, layout.segments);
+            if (fixups != 0) {
+                const pos = value(u32, c[8..]) - off - span;
+                const len_old = value(u32, c[12..]);
+                const extended = try imports.chained(link_bytes[pos..][0..len_old], layout.segments, addr + code_span, off + code_span, data_span, writes);
+                try move.replace(a, &link_bytes, pos, len_old, extended);
+                field(u32, c[12..]).* = try small(extended.len);
+                slots = fixups;
+            }
+        } else if (fixups != 0) {
+            // Prefix the new streams together. All original linkedit offsets shift by one delta.
+            var streams: std.ArrayList(u8) = .empty;
+            if (spec.pointers.len != 0) {
+                const pair = imports.rebase orelse return error.UnsupportedLinker;
+                const source = try move.stream(link_bytes, pair);
+                const extended = try imports.rebases(source, layout.segments, addr + code_span, off + code_span, writes);
+                try streams.appendSlice(a, extended);
+                rebases = .{ .off = try small(off + span), .len = try small(extended.len) };
+                slots = spec.pointers.len;
+            }
+            if (spec.bindings.len != 0) {
+                const pair = imports.legacy orelse return error.UnsupportedLinker;
+                const source = try move.stream(link_bytes, pair);
+                const extended = try imports.classic(source, layout.segments);
+                legacy = .{ .off = try small(off + span + streams.items.len), .len = try small(extended.len) };
+                try streams.appendSlice(a, extended);
+                while (streams.items.len % 16 != 0) try streams.append(a, 0);
+            }
+            try move.replace(a, &link_bytes, 0, 0, streams.items);
+        }
     } else {
-        if (layout.chains != null or layout.file_end != size) return error.UnsupportedFormat;
-        addr = try aligned(layout.vm_end, page);
-        off = try aligned(size, page);
+        if (fixups != 0 or layout.chains != null or layout.file_end != size) return error.UnsupportedFormat;
+        addr = try aligned(try add(layout.vm_end, shift), page);
+        off = try aligned(try add(size, shift), page);
     }
     _ = try add(addr, span);
     const file_size = try small(try add(try add(off, span), link_bytes.len));
-    try move.update(old, layout.text_end, page);
-    try insert(cmds, layout.link_at orelse old.len, spec, addr, off, span);
-    h.ncmds += 1;
-    h.sizeofcmds += extra;
-    const writes = try a.alloc(seg.Write, 4);
-    writes[0] = .{ .offset = 16, .bytes = hdr[16..24] };
-    writes[1] = .{ .offset = header_size, .bytes = cmds };
-    var n: usize = 2;
+    try move.update(old, layout.text_end + shift, page);
+    if (rebases) |stream| {
+        field(u32, imports.rebase.?).* = stream.off;
+        field(u32, imports.rebase.?[4..]).* = stream.len;
+    }
+    if (legacy) |stream| {
+        field(u32, imports.legacy.?).* = stream.off;
+        field(u32, imports.legacy.?[4..]).* = stream.len;
+    }
+    const combined = try a.alloc(u8, old.len + header_growth);
+    @memcpy(combined[0..old.len], old);
+    const at = layout.link_at orelse old.len;
+    try insert(combined[0 .. old.len + length], at, spec, addr, off, code_span, length);
+    if (rw) try insert(combined[0 .. old.len + length * 2], at + length, .{ .name = seg.data_name, .size = spec.data_size, .writable = true }, addr + code_span, off + code_span, data_span, length);
+    @memcpy(combined[old.len + added * length ..], imports.commands.items);
+    h.ncmds += added + imports.count;
+    h.sizeofcmds = try small(combined.len);
+    @memcpy(writes[slots..][0..edits.len], edits);
+    var n = slots + edits.len;
+    writes[n] = .{ .offset = 16, .bytes = hdr[16..24] };
+    n += 1;
+    writes[n] = .{ .offset = header_size, .bytes = if (rebuilt != null) rebuild.stripSignature(h, combined) else combined };
+    n += 1;
     if (link_bytes.len != 0) {
-        // 调用方填充节内容，此处清除旧 __LINKEDIT 落在页尾的字节。
-        const padding = @min(span, size - off) -| spec.size;
-        if (padding != 0) {
-            writes[n] = .{ .offset = off + spec.size, .bytes = zeros[0..@intCast(padding)] };
+        if (rw and code_span > spec.size) {
+            writes[n] = .{ .offset = off + spec.size, .bytes = zeros[0 .. code_span - spec.size] };
+            n += 1;
+        }
+        const used = if (rw) code_span + spec.data_size else spec.size;
+        const tail = if (rebuilt != null) 0 else @min(span, size - off) -| used;
+        if (tail != 0) {
+            writes[n] = .{ .offset = off + used, .bytes = zeros[0..tail] };
             n += 1;
         }
         writes[n] = .{ .offset = off + span, .bytes = link_bytes };
         n += 1;
     }
-    return .{ .address = addr, .offset = off, .file_size = file_size, .writes = writes[0..n] };
+    return .{ .macho = true, .shift = shift, .cut = cut, .source_end = size, .address = addr, .offset = off, .file_size = file_size, .writes = writes[0..n], .data_address = if (rw) addr + code_span else 0, .data_offset = if (rw) off + code_span else 0 };
 }

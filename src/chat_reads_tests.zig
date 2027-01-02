@@ -93,6 +93,11 @@ test "Agent 在真实项目后台读取函数、伪代码、变量和精确引�
     try expect(functions.object.get("next_offset").?.integer == 1);
     const entry = address(try first(functions));
     const args = try std.json.Stringify.valueAlloc(a, .{ .address = entry }, .{});
+    const combined = try query(&w, a, "analyze_code", try std.json.Stringify.valueAlloc(a, .{ .address = entry, .limit = 2 }, .{}));
+    try expect(combined.object.get("missing").?.array.items.len == 0);
+    try expect(combined.object.get("pseudocode").?.object.get("items").?.array.items.len > 0);
+    const imports = try query(&w, a, "imports", "{\"offset\":0,\"count\":1}");
+    try expect(imports.object.get("data").? == .array and w.cached(.object) != null);
     const asm_page = try query(&w, a, "get_disassembly", args);
     try equal(entry, address(try first(asm_page)));
     const code = try query(&w, a, "get_pseudocode", args);

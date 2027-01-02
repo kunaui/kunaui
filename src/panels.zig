@@ -163,7 +163,7 @@ pub const Panels = struct {
         }
         if (w.page() == null and !self.failed.get(active)) return active;
         if (!w.offline and !self.failed.get(.pseudocode) and (active == .pseudocode or (self.split(w.current) and self.tree.isShown(id(.pseudocode).?)))) {
-            if (w.cached(.pseudocode)) |p| if (p.request.edits.len == 0) {
+            if (w.originalPage(.pseudocode)) |p| if (p.request.edits.len == 0) {
                 var expected: ?u64 = null;
                 _ = w.types.declarations(w).prepared(p.request.address, &.{}, &expected);
                 if (expected != p.managed_stamp) return .pseudocode;

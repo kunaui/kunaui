@@ -79,6 +79,7 @@ test "新段 · ARM64 应用到自定义当前库并在副本中同时写入指�
     try support.clickTop(&t, "只读");
     const f = &w.arm_edit.segment;
     try expect(f.enabled and !f.writable);
+    f.name.set(".kdata");
     f.size.set("0");
     try t.clickText("写入二进制");
     t.settle(0.15);

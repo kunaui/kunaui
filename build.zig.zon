@@ -1,6 +1,6 @@
 .{
     .name = .kunaui,
-    .version = "0.0.1",
+    .version = "0.0.2",
     .dependencies = .{
         .nanoui = .{
             .url = "git+https://github.com/justrach/nanoui?ref=v0.16.0#d339976462136a8d54f9e9571abfe39cbc77b184",

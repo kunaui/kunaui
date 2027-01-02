@@ -20,6 +20,39 @@ const review_prompt =
     \\```
 ;
 
+const ThinkingPreferences = struct {
+    enabled: bool = false,
+    level: u8 = 1,
+};
+
+fn preferencePath() ?[]u8 {
+    return @import("desktop_paths.zig").file(std.heap.c_allocator, .state, "chat.json") catch null;
+}
+
+fn loadThinkingPreferences(s: *State, io: std.Io) void {
+    if (@import("builtin").is_test) return;
+    const path = preferencePath() orelse return;
+    defer std.heap.c_allocator.free(path);
+    var bytes: [256]u8 = undefined;
+    const data = std.Io.Dir.cwd().readFile(io, path, &bytes) catch return;
+    const value = std.json.parseFromSliceLeaky(ThinkingPreferences, std.heap.c_allocator, data, .{ .ignore_unknown_fields = true }) catch return;
+    s.thinking_enabled = value.enabled;
+    s.thinking_level = @min(value.level, 2);
+}
+
+fn saveThinkingPreferences(s: *const State, io: std.Io) void {
+    if (@import("builtin").is_test) return;
+    const path = preferencePath() orelse return;
+    defer std.heap.c_allocator.free(path);
+    const parent = std.fs.path.dirname(path) orelse return;
+    std.Io.Dir.cwd().createDirPath(io, parent) catch return;
+    var bytes: [128]u8 = undefined;
+    const data = std.fmt.bufPrint(&bytes, "{{\"enabled\":{},\"level\":{d}}}", .{ s.thinking_enabled, @min(s.thinking_level, 2) }) catch return;
+    var file = std.Io.Dir.createFileAbsolute(io, path, .{}) catch return;
+    defer file.close(io);
+    file.writeStreamingAll(io, data) catch {};
+}
+
 fn env(name: [*:0]const u8) []const u8 {
     return if (std.c.getenv(name)) |value| std.mem.span(value) else "";
 }
@@ -86,6 +119,8 @@ pub const State = struct {
     count: usize = 0,
     job: ?*transport.Job = null,
     agent_mode: bool = false,
+    thinking_enabled: bool = false,
+    thinking_level: u8 = 1,
     targets: targets_mod.Set = .{},
     target_editor: targets_mod.Editor = .{},
     queue: tasks.Queue = .{},
@@ -232,22 +267,41 @@ pub const State = struct {
         return if (s.route.active) s.route.model.text() else trim(s.model.text());
     }
 
+    pub fn thinkingEffort(s: *const State) []const u8 {
+        return switch (@min(s.thinking_level, 2)) {
+            0 => "low",
+            1 => "medium",
+            else => "high",
+        };
+    }
+
     pub fn authenticated(s: *const State) bool {
         return env("KUNA_CHAT_API_KEY").len > 0 and std.mem.eql(u8, trim(s.url.text()), env("KUNA_CHAT_URL"));
     }
 
-    pub fn configure(s: *State) void {
+    pub fn configure(s: *State, io: std.Io) void {
         if (!s.initialized) {
             const url = env("KUNA_CHAT_URL");
             s.url.set(if (url.len == 0) "http://127.0.0.1:11434/v1/chat/completions" else url);
             s.model.set(env("KUNA_CHAT_MODEL"));
+            loadThinkingPreferences(s, io);
             s.initialized = true;
             s.settings = !s.ready();
         }
     }
 
+    pub fn saveThinking(s: *const State, io: std.Io) void {
+        saveThinkingPreferences(s, io);
+    }
+
+    pub fn contextEstimate(s: *const State) usize {
+        var bytes = system.len + review_prompt.len + s.draft.text().len;
+        for (s.turns[0..s.count]) |turn| bytes += turn.prompt.len + turn.answer().len;
+        if (s.context) |ctx| bytes += ctx.text.len;
+        return (bytes + 3) / 4;
+    }
+
     fn show(s: *State, c: *C) void {
-        s.configure();
         s.visible = true;
         s.archive.visible = false;
         s.route.next_check = 0;
@@ -330,12 +384,15 @@ pub const State = struct {
         defer arena.deinit();
         var storage: [10]Message = undefined;
         const messages = try s.history(arena.allocator(), &storage, prompt, context, if (context == null) system else system ++ "\n" ++ review_prompt);
-        return std.json.Stringify.valueAlloc(a, .{ .model = s.modelName(), .stream = true, .messages = messages }, .{ .emit_null_optional_fields = false });
+        const reasoning_effort: ?[]const u8 = if (s.thinking_enabled) s.thinkingEffort() else null;
+        return std.json.Stringify.valueAlloc(a, .{ .model = s.modelName(), .stream = true, .messages = messages, .reasoning_effort = reasoning_effort }, .{ .emit_null_optional_fields = false });
     }
 
     fn prepare(s: *State, w: *W, prompt: []const u8, task: ?*const tasks.Task) !*agent.Run {
         const owner = if (task == null) s.target(w) else null;
         const run = try agent.Run.create(w, owner);
+        run.thinking_enabled = s.thinking_enabled;
+        run.thinking_effort = s.thinkingEffort();
         errdefer {
             run.trace.deinit(w.engine.gpa);
             run.destroy();

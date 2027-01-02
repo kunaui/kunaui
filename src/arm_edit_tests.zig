@@ -182,12 +182,14 @@ test "ARM64 汇编 · ELF 先存库、同址替换、离线恢复、批量写出
     try t.clickText("应用");
     try support.waitForJobs(&s, &t);
     try expect(w.dialog == .arm_edit and w.dialog_error != null and rows.items.len == 0);
+    try expect(w.edits.past.len == 0 and w.edits.future.len == 0);
     w.database_path.clear();
     try t.clickText("应用");
     try support.finish(&s, &t);
     try expect(w.dialog == null and rows.items.len == 1 and !w.book.dirty);
     try std.testing.expectEqualStrings(database, w.database_path.text());
-    try expect(t.containsText("→ mov w2, #1"));
+    try std.testing.expectEqualStrings("22008052", w.page().?.instructions[0].bytes);
+    try expect(t.containsText("已修改"));
     w.selected_address = second;
     w.openDialog(.arm_edit);
     t.settle(0.15);

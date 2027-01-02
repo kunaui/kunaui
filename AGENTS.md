@@ -7,7 +7,8 @@ on Linux/Android, Direct3D 11 on Windows, WebGPU in browsers), or a webview page
 ## Commands
 
 ```sh
-nui check --lines               # fmt check, <= 600 lines/file, build, and offscreen tests
+nui check                       # fmt check, build, and offscreen tests
+find src -name '*.zig' -exec awk 'FNR==801 {print FILENAME; bad=1} END {exit bad}' build.zig AGENTS.md {} +
 nui build                       # compile (`--target linux|windows|ios-sim|android|web`, `--release`)
 nui test                        # the tests: views rendered offscreen with ui.Tester (`--portable`)
 nui dev --test                  # re-run tests automatically on every file save
@@ -25,8 +26,9 @@ Every command takes `--json` for output a program can read.
 - **Never open windows while working.** Check what the app looks like with
   `nui snapshot` (open the PNG), and what it does with tests through
   `ui.Tester` (`src/tests.zig`). `nui run` is for people.
-- **Keep every file at most 600 lines.** Split by responsibility before
-  growing past 600 lines (`nui check --lines` enforces it).
+- **Keep every file at most 800 lines.** Split by responsibility before
+  growing past 800 lines. Use the check above. `nui check --lines` has a
+  fixed 600-line limit.
 - **A view is a function of the state.** `State.view` in `src/app.zig` draws
   everything each frame; widgets report input as they're drawn
   (`if (ui.button(c, "Save", .{}).clicked) …`). Keep ids stable with

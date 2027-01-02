@@ -5,6 +5,9 @@ const example = fixtures ++ "field-offset-pointers/fields_x86_64.so";
 const expect = std.testing.expect;
 test {
     _ = @import("pseudocode_tests.zig");
+    _ = @import("pseudo_patch_tests.zig");
+    _ = @import("pseudo_indent_tests.zig");
+    _ = @import("method_extended_tests.zig");
     _ = @import("string_ref_tests.zig");
     _ = @import("workspace_tests.zig");
     _ = @import("lifecycle_tests.zig");

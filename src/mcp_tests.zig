@@ -27,6 +27,7 @@ fn response(s: *Session, alloc: std.mem.Allocator, state: *State, line: []const 
 test {
     _ = @import("mcp_windows_tests.zig");
     _ = @import("mcp_tool_tests.zig");
+    _ = @import("mcp_analysis_tests.zig");
     _ = @import("mcp_source_tests.zig");
     _ = @import("mcp_activity_tests.zig");
     _ = @import("mcp_live_tests.zig");

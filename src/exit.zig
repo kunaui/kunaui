@@ -115,7 +115,8 @@ pub const Exit = struct {
         defer dim.end();
         const box = ui.div(c).fixed().offset((c.size.w - width) / 2, (c.size.h - height) / 2).size(width, height).layer(16).column().rounded(10).shadowLg().bg(v.panel).border(v.border).occlude().p(if (compact) 16 else 20).gap(13).scrollY();
         defer box.end();
-        ui.text(c, "退出前保存数据库？", .{ .size = 17, .weight = .semibold, .color = v.ink });
+        const tab = if (w.host) |host| host.close_one else false;
+        ui.text(c, if (tab) "关闭标签前保存数据库？" else "退出前保存数据库？", .{ .size = 17, .weight = .semibold, .color = v.ink });
         if (self.phase == .prompt) {
             const draft = if (w.dialog) |dialog| switch (dialog) {
                 .rename, .comment, .variable, .retype, .signature, .types, .signatures => true,
@@ -158,7 +159,7 @@ pub const Exit = struct {
                 c.changed = true;
                 return;
             }
-            if (v.button(c, "", "保存并退出", "", true) or input.submitted) {
+            if (v.button(c, "", if (tab) "保存并关闭" else "保存并退出", "", true) or input.submitted) {
                 if (self.path.text().len == 0) {
                     self.failure.set("请输入数据库路径。");
                     return;

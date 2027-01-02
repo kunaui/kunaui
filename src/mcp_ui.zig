@@ -142,7 +142,7 @@ fn connection(w: *W, c: *ui.Context) void {
     } else {
         v.text(c, if (server.allow_source) "源码编辑" else if (server.allow_edits) "允许标注" else "只读与跳转", 14, if (server.allow_edits) v.gold else v.ink);
     }
-    v.text(c, "同一系统用户下的进程可连接此窗口。", 13, v.muted);
+    ui.text(c, "同一用户可连接，能只读对比本窗口的其他数据库标签和已开启 MCP 的窗口。", .{ .size = 13, .color = v.muted, .wrap = true });
     if (server.allow_edits) {
         ui.text(c, if (server.allow_source) "可批量标注、编辑变量和原型、创建或修改结构体。" else "可批量重命名函数、全局变量和修改注释。", .{ .size = 13, .color = v.ink, .wrap = true });
         if (!live) {
@@ -167,7 +167,8 @@ fn connection(w: *W, c: *ui.Context) void {
                 w.dialog_error = "无法获取程序路径。";
                 return;
             };
-            const config = std.json.Stringify.valueAlloc(c.alloc(), .{ .mcpServers = .{ .kunaui = .{ .command = path, .args = .{ "--mcp-connect", server.name() } } } }, .{ .whitespace = .indent_2 }) catch {
+            const args: []const []const u8 = if (std.mem.eql(u8, server.name(), "main")) &.{"--mcp"} else &.{ "--mcp-connect", server.name() };
+            const config = std.json.Stringify.valueAlloc(c.alloc(), .{ .mcpServers = .{ .kunaui = .{ .command = path, .args = args } } }, .{ .whitespace = .indent_2 }) catch {
                 w.dialog_error = "无法生成客户端配置。";
                 return;
             };

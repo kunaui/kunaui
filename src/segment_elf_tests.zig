@@ -66,7 +66,7 @@ fn exercise(path: []const u8, data: seg.Spec) !void {
         if (p.offset == plan.offset) {
             try expect(p.vaddr >= end and p.vaddr == plan.address and p.offset >= size);
             try expect(p.filesz == data.size and p.memsz == data.size);
-            try expect(p.flags.R and p.flags.W == data.writable and !p.flags.X);
+            try expect(p.flags.R and p.flags.W == data.writable and p.flags.X == data.executable);
             try expect(p.@"align" >= 4096 and p.offset % p.@"align" == 0 and p.vaddr % p.@"align" == 0);
             data_mapped = true;
         }
@@ -74,7 +74,7 @@ fn exercise(path: []const u8, data: seg.Spec) !void {
     }
     try expect(original == old_end and table_mapped and data_mapped);
     const section = try record(Elf.Shdr, file, h.shoff + @as(u64, h.shnum - 1) * h.shentsize);
-    try expect(section.type == .PROGBITS and section.flags.shf.ALLOC and !section.flags.shf.EXECINSTR);
+    try expect(section.type == .PROGBITS and section.flags.shf.ALLOC and section.flags.shf.EXECINSTR == data.executable);
     try expect(section.flags.shf.WRITE == data.writable and section.size == data.size);
     try expect(section.addr == plan.address and section.offset == plan.offset);
     const names = try record(Elf.Shdr, file, h.shoff + @as(u64, h.shstrndx) * h.shentsize);
@@ -88,6 +88,7 @@ fn exercise(path: []const u8, data: seg.Spec) !void {
 
 test "ELF64 AArch64 程序头紧邻 NOTE，迁移后保留原段并映射可写节" {
     try exercise(android, spec);
+    try exercise(android, .{ .name = ".comi", .size = 16, .writable = false, .executable = true });
 }
 
 test "ELF64 x86-64 无 PT_PHDR 或无节表时补齐只读映射和节名" {

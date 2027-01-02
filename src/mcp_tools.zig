@@ -9,10 +9,11 @@ const Value = std.json.Value;
 
 const source = @import("source.zig");
 const edits = @import("mcp_source.zig");
+const analysis = @import("mcp_analysis.zig");
 const layout = @import("type_layout.zig");
 pub const Tool = enum { kunaui_status, list_functions, list_strings, get_disassembly, get_pseudocode, get_xrefs, list_annotations, list_variables, list_local_types, list_fields, list_globals, list_global_usages, suggest_prototype, navigate, rename, set_comment };
 const Detail = @import("mcp_activity.zig").Detail;
-const views = [_]kuna.Kind{ .assembly, .pseudocode, .references, .graph, .hex, .strings };
+const views = [_]kuna.Kind{ .assembly, .pseudocode, .references, .graph, .hex, .strings, .calls, .object };
 const address_field = edits.address_field;
 const offset_field = .{ .type = "integer", .minimum = 0, .default = 0 };
 const limit_field = .{ .type = "integer", .minimum = 1, .maximum = 100, .default = 50 };
@@ -51,7 +52,11 @@ pub const schemas = .{
     .{ .name = "get_xrefs", .description = "Cached incoming references to an exact address (default current). Navigate to references first if missing.", .inputSchema = lookup },
     .{ .name = "list_annotations", .description = "Search aliases, comments and bookmark labels.", .inputSchema = listing },
     .{ .name = "list_variables", .description = "Read cached C prototype, edit count, parameters and locals. Use the returned entry address and exact variables for edits.", .inputSchema = lookup },
-    .{ .name = "list_globals", .description = "Search cached global data symbols by original name, alias or declared type.", .inputSchema = listing },
+    .{ .name = "list_globals", .description = "Search globals using query/offset/limit, or use queries for one or more filter/offset/count pages. Do not mix formats.", .inputSchema = .{
+        .type = "object",
+        .properties = .{ .query = listing.properties.query, .offset = offset_field, .limit = limit_field, .queries = analysis.queries },
+        .additionalProperties = false,
+    } },
     .{ .name = "list_global_usages", .description = "List occurrences of an exact data address in cached pseudocode. Optional access matches one inferred expression kind exactly. Line and token are one-based. Instruction is null if not mapped.", .inputSchema = .{
         .type = "object",
         .properties = .{ .address = address_field, .offset = offset_field, .limit = limit_field, .access = .{ .type = "string", .@"enum" = .{ "read", "write", "read_write", "address", "unknown" } } },
@@ -66,8 +71,8 @@ pub const schemas = .{
         .required = .{"owner"},
         .additionalProperties = false,
     } },
-    .{ .name = "navigate", .description = "Open a known project address in a workspace view. Use a function address for the global strings index.", .inputSchema = navigation },
-};
+    .{ .name = "navigate", .description = "Open a known project address in a workspace view. Use a function address for strings, object or calls.", .inputSchema = navigation },
+} ++ analysis.schemas;
 
 const annotations = .{
     .{ .name = "rename", .description = "Set a function-entry or global symbol alias without navigating. Empty name restores the original. Up to 128 UTF-8 bytes, no whitespace.", .inputSchema = .{
@@ -213,7 +218,7 @@ fn known(w: *const Workspace, addr: u64, view: kuna.Kind) bool {
 }
 
 // 直接借用索引，不调用会重设前台引用页的 indexed。
-fn references(w: *const Workspace, addr: u64) ?[]const kuna.Reference {
+pub fn references(w: *const Workspace, addr: u64) ?[]const kuna.Reference {
     if (w.cached(.strings)) |page| {
         if (strings.lookup(page, addr)) |item| if (item.xrefs) |refs| return refs;
     }
@@ -585,7 +590,7 @@ pub fn call(a: Allocator, w: *Workspace, name: []const u8, args: Value, access: 
             if (!known(w, addr, p.view)) return error.UnknownAddress;
             if (w.offline) {
                 const key = switch (p.view) {
-                    .strings => 0,
+                    .strings, .calls, .object => 0,
                     .references => if (references(w, addr) != null) null else return error.NotCached,
                     .hex => if (w.current.kind == .object) addr else owner(w, addr) orelse addr,
                     else => owner(w, addr) orelse addr,

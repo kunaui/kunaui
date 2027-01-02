@@ -6,7 +6,7 @@ const S = ui.Shortcut;
 const pseudo = @import("pseudocode.zig");
 const ps = @import("pseudo_search.zig");
 
-pub const Action = enum { open, filter, jump, pseudo, toggle, refs, back, forward, help, graph, strings, save, save_as, rename, comment, mark, notes, next, prev, taken, fallthrough, copy, hex, split, imports, exports, sections, symbols, calls, retype, undo, previous_mapping, next_mapping, follow, find, types, tasks, quit, recent, relink, tree, menubar, signatures, backup, new_tab, close_tab, next_tab, prev_tab, listing_search, find_next, find_previous, fields, groups, layouts, palette, review, export_code, recovery, globals, paths, output, export_output, usages, compare, db_diff, theme, fold, colors, sync_scroll, home, expand_source, bookmarks, previous_bookmark, next_bookmark, xref_dock, variables, new_window, toolbar, frame, resume_session, byte_search, overview, byte_next, inspect_bytes, function_filters, fonts, memory, il2cpp, il2cpp_diagnostics, il2cpp_diff, function_tree, line_mark, tab_split, vtables, debugger, debug_resume, debug_pause, debug_into, debug_over, debug_out, debug_break, debug_detach, sidebar, adrl, arm_edit, patches, objc, mcp, redo, source_diff, block_back, block_forward, inline_comment, structures, arguments, edit_history, continuous, bounds, define_data, make_function, make_code, undefine, offset_view, names, pointer_guess, remove_function, reanalyze, split_local, merge_local, local_label, union_choice, expr_cast, recover_proto, arm_inline, data_lines, switches, abi_evidence, lifetime, data_flow, indirect, xref_graph, simplify, pcode, settings, chat, evidence, selection_explain };
+pub const Action = enum { open, filter, jump, pseudo, toggle, refs, back, forward, help, graph, strings, save, save_as, rename, comment, mark, notes, next, prev, taken, fallthrough, copy, hex, split, imports, exports, sections, symbols, calls, retype, undo, previous_mapping, next_mapping, follow, find, types, tasks, quit, recent, relink, tree, menubar, signatures, backup, new_tab, close_tab, next_tab, prev_tab, listing_search, find_next, find_previous, fields, groups, layouts, palette, review, export_code, recovery, globals, paths, output, export_output, usages, compare, db_diff, theme, fold, colors, sync_scroll, home, expand_source, bookmarks, previous_bookmark, next_bookmark, xref_dock, variables, new_window, toolbar, frame, resume_session, byte_search, overview, byte_next, inspect_bytes, function_filters, fonts, memory, il2cpp, il2cpp_diagnostics, il2cpp_diff, function_tree, line_mark, tab_split, vtables, debugger, debug_resume, debug_pause, debug_into, debug_over, debug_out, debug_break, debug_detach, sidebar, adrl, arm_edit, pseudo_patch, patches, objc, mcp, redo, source_diff, block_back, block_forward, inline_comment, structures, arguments, edit_history, continuous, bounds, define_data, make_function, make_code, undefine, offset_view, names, pointer_guess, remove_function, reanalyze, split_local, merge_local, local_label, union_choice, expr_cast, recover_proto, arm_inline, data_lines, switches, abi_evidence, lifetime, data_flow, indirect, xref_graph, simplify, pcode, settings, chat, evidence, selection_explain, new_project_tab, close_project_tab, next_project_tab, prev_project_tab };
 pub const Binding = struct {
     action: Action,
     title: []const u8,
@@ -63,7 +63,7 @@ pub const bindings = [_]Binding{
     .{ .action = .retype, .title = "局部、全局变量类型或函数签名", .hint = "Y", .key = .{ .key = 'y' } },
     .{ .action = .expr_cast, .title = "表达式类型转换", .hint = "Shift+C", .key = .{ .key = 'c', .shift = true } },
     .{ .action = .recover_proto, .title = "推断函数签名", .hint = "Ctrl+Alt+Shift+F", .key = .{ .key = 'f', .ctrl = true, .alt = true, .shift = true } },
-    .{ .action = .arm_inline, .title = "行内编辑汇编", .hint = "Alt+E", .key = .{ .key = 'e', .alt = true } },
+    .{ .action = .arm_inline, .title = "行内编辑汇编或伪代码", .hint = "Alt+E", .key = .{ .key = 'e', .alt = true } },
     .{ .action = .undo, .title = "撤销上次编辑", .hint = "Ctrl+Z", .key = .{ .key = 'z', .ctrl = true } },
     .{ .action = .redo, .title = "重做上次编辑", .hint = "Ctrl+Shift+Z", .key = .{ .key = 'z', .ctrl = true, .shift = true } },
     .{ .action = .edit_history, .title = "编辑历史", .hint = "Ctrl+Alt+Z", .key = .{ .key = 'z', .ctrl = true, .alt = true } },
@@ -130,12 +130,17 @@ pub const bindings = [_]Binding{
     .{ .action = .variables, .title = "函数变量面板", .hint = "Ctrl+Alt+V", .key = .{ .key = 'v', .ctrl = true, .alt = true } },
     .{ .action = .frame, .title = "函数栈帧", .hint = "Ctrl+Alt+F", .key = .{ .key = 'f', .ctrl = true, .alt = true } },
     .{ .action = .new_window, .title = "新建工作窗口", .hint = "Ctrl+N", .key = .{ .key = 'n', .ctrl = true } },
+    .{ .action = .new_project_tab, .title = "新建项目标签", .hint = "Ctrl+Shift+N", .key = .{ .key = 'n', .ctrl = true, .shift = true } },
+    .{ .action = .close_project_tab, .title = "关闭项目标签", .hint = "Ctrl+Shift+W", .key = .{ .key = 'w', .ctrl = true, .shift = true } },
+    .{ .action = .next_project_tab, .title = "下一个项目标签", .hint = "Ctrl+Alt+Tab", .key = .{ .key = S.tab, .ctrl = true, .alt = true }, .physical = .tab },
+    .{ .action = .prev_project_tab, .title = "上一个项目标签", .hint = "Ctrl+Alt+Shift+Tab", .key = .{ .key = S.tab, .ctrl = true, .alt = true, .shift = true }, .physical = .tab },
     .{ .action = .resume_session, .title = "恢复上次会话", .hint = "Ctrl+Shift+T", .key = .{ .key = 't', .ctrl = true, .shift = true } },
     .{ .action = .toolbar, .title = "自定义工具栏", .hint = "Ctrl+Alt+Shift+T", .key = .{ .key = 't', .ctrl = true, .alt = true, .shift = true } },
     .{ .action = .colors, .title = "函数颜色标签", .hint = "Ctrl+Alt+K", .key = .{ .key = 'k', .ctrl = true, .alt = true } },
     .{ .action = .sync_scroll, .title = "同步分屏地址与滚动", .hint = "Ctrl+Alt+S", .key = .{ .key = 's', .ctrl = true, .alt = true } },
     .{ .action = .sidebar, .title = "显示或隐藏函数侧栏", .hint = "Ctrl+1", .key = .{ .key = '1', .ctrl = true } },
     .{ .action = .adrl, .title = "合并 ADRP + ADD 为 ADRL", .hint = "Ctrl+Alt+A", .key = .{ .key = 'a', .ctrl = true, .alt = true } },
+    .{ .action = .pseudo_patch, .title = "编辑伪代码", .hint = "Alt+Shift+E", .key = .{ .key = 'e', .alt = true, .shift = true } },
     .{ .action = .arm_edit, .title = "编辑 ARM64 汇编", .hint = "Ctrl+Shift+E", .key = .{ .key = 'e', .ctrl = true, .shift = true } },
     .{ .action = .patches, .title = "补丁写入二进制", .hint = "Ctrl+P", .key = .{ .key = 'p', .ctrl = true } },
     .{ .action = .mcp, .title = "MCP 服务", .hint = "Ctrl+Alt+Shift+M", .key = .{ .key = 'm', .ctrl = true, .alt = true, .shift = true } },
@@ -331,6 +336,13 @@ pub fn execute(w: *Workspace, c: *ui.Context, action: Action) void {
     if (b.action == .theme) return w.openDialog(.theme);
     if (b.action == .fonts) return w.openDialog(.fonts);
     if (b.action == .toolbar) return w.openDialog(.toolbar);
+    switch (action) {
+        .new_project_tab, .close_project_tab, .prev_project_tab, .next_project_tab => {
+            if (!c.input.repeat) if (w.host) |host| host.command(c, action);
+            return;
+        },
+        else => {},
+    }
     if (b.action == .new_window) {
         if (!c.input.repeat) {
             const windows = w.windows orelse return;
@@ -430,6 +442,7 @@ pub fn execute(w: *Workspace, c: *ui.Context, action: Action) void {
         .il2cpp, .il2cpp_diagnostics, .il2cpp_diff => unreachable,
         .vtables => w.openDialog(.vtables),
         .objc => w.openDialog(.objc),
+        .pseudo_patch => w.openDialog(.pseudo_patch),
         .arm_edit => w.openDialog(.arm_edit),
         .patches => w.openDialog(.patches),
         .mcp => w.openDialog(.mcp),
@@ -487,6 +500,7 @@ pub fn execute(w: *Workspace, c: *ui.Context, action: Action) void {
         .block_back, .block_forward => @import("block_history.zig").travel(w, b.action == .block_forward),
         .back => w.travel(false),
         .forward => w.travel(true),
+        .new_project_tab, .close_project_tab, .prev_project_tab, .next_project_tab => unreachable,
         .open, .settings, .help, .theme, .fonts, .toolbar, .new_window, .quit, .recent, .resume_session, .home, .menubar, .backup, .palette, .recovery => unreachable,
         .export_code => w.openDialog(.export_code),
         .review => w.openDialog(.review),

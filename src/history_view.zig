@@ -16,6 +16,11 @@ pub const State = struct {
 const Summary = struct { kind: []const u8, text: []const u8, address: ?u64 = null };
 
 fn summarize(c: *C, step: Saved) Summary {
+    if (step.patch) |p| {
+        const entry = p.after orelse p.before.?;
+        const action = if (p.after == null) "移除" else if (p.before != null) "替换" else "应用";
+        return .{ .kind = if (entry.region != null) "伪代码补丁" else "汇编补丁", .text = c.print("{s} · {s}", .{ action, entry.text }), .address = entry.address };
+    }
     if (step.globals.len > 0) {
         const item = step.globals[0];
         return .{ .kind = "全局类型", .text = item.name, .address = item.address };
@@ -52,7 +57,22 @@ fn describe(c: *C, e: Edit) []const u8 {
 fn details(c: *C, step: Saved) void {
     const body = ui.div(c).column().wFull().h(108).bg(v.elevated).rounded(5).p(10).gap(6).scrollY();
     defer body.end();
-    if (step.globals.len > 0) {
+    if (step.patch) |p| {
+        for ([_]?@import("arm_patch.zig").Entry{ p.before, p.after }, 0..) |value, i| {
+            const label = if (i == 0) "修改前" else "修改后";
+            const entry = value orelse {
+                v.text(c, c.print("{s}    原文件", .{label}), 13, v.muted);
+                continue;
+            };
+            v.mono(c, c.print("{s}    0x{x}    {x} → {x}    {d} B", .{ label, entry.address, &entry.before, &entry.after, entry.size() }), 13, v.muted);
+            if (entry.region) |r| if (r.method) |m| {
+                var lines = std.mem.splitScalar(u8, m.code, '\n');
+                while (lines.next()) |line| v.mono(c, line, 13, v.ink);
+                continue;
+            };
+            v.mono(c, entry.text, 13, v.ink);
+        }
+    } else if (step.globals.len > 0) {
         const item = step.globals[0];
         for ([_][]const u8{ item.before, item.after }, 0..) |kind, i| {
             v.text(c, if (i == 0) "修改前" else "修改后", 12, v.muted);

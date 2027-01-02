@@ -63,6 +63,18 @@ test "Responses 普通请求保留历史、上下文和流设置，关闭服务�
     try t.expectEqualStrings("附件\n代码", input[3].object.get("content").?.string);
 }
 
+test "Responses 请求 · 推理强度转换为 reasoning.effort" {
+    const request = try wire.request(t.allocator,
+        \\{"model":"m","stream":true,"reasoning_effort":"high","messages":[{"role":"user","content":"解释"}]}
+    );
+    defer t.allocator.free(request);
+    const decoded = try std.json.parseFromSlice(Value, t.allocator, request, .{});
+    defer decoded.deinit();
+    const obj = decoded.value.object;
+    try t.expectEqualStrings("high", obj.get("reasoning").?.object.get("effort").?.string);
+    try t.expect(!obj.contains("reasoning_effort"));
+}
+
 test "Responses 展平读写工具并用 call_id 续传结果，空工具正文不生成消息" {
     const request = try wire.request(t.allocator,
         \\{"model":"m","stream":true,"messages":[{"role":"user","content":"修改"},

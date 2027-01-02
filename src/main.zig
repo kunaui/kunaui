@@ -18,7 +18,7 @@ pub fn main(init: nanoui.Init) void {
     }
     if (args.len > 1 and (std.mem.eql(u8, args[1], "--mcp") or std.mem.eql(u8, args[1], "--mcp-connect"))) {
         @import("mcp.zig").run(process, args) catch |err| {
-            std.debug.print("Kunaui MCP: {s}\n用法: kunaui --mcp FILE [--allow-edits | --allow-source] | kunaui --mcp-connect NAME\n", .{@errorName(err)});
+            std.debug.print("Kunaui MCP: {s}\n用法: kunaui --mcp | kunaui --mcp-connect NAME | kunaui --mcp FILE [--allow-edits | --allow-source]\n不带路径时，请先在当前窗口开启名为 main 的 MCP 服务。\n", .{@errorName(err)});
             std.process.exit(1);
         };
         return;

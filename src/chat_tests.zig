@@ -85,6 +85,45 @@ test "AI 对话 · 无需 MCP 连接，右键提问只附加选中的字符" {
     try expect(s.job == null and std.mem.find(u8, s.draft.text(), "变量名") != null);
 }
 
+test "AI 思考设置 · 关闭时省略参数，开启时发送强度" {
+    var s: chat.State = .{};
+    defer s.deinit(a);
+    s.model.set("local");
+    const plain = try s.payload(a, "hello", null);
+    defer a.free(plain);
+    const without = try std.json.parseFromSlice(std.json.Value, a, plain, .{});
+    defer without.deinit();
+    try expect(!without.value.object.contains("reasoning_effort"));
+
+    s.thinking_enabled = true;
+    s.thinking_level = 2;
+    const enabled = try s.payload(a, "hello", null);
+    defer a.free(enabled);
+    const with_reasoning = try std.json.parseFromSlice(std.json.Value, a, enabled, .{});
+    defer with_reasoning.deinit();
+    try equal("high", with_reasoning.value.object.get("reasoning_effort").?.string);
+}
+
+test "AI 对话 · 底栏显示思考等级和上下文大小" {
+    var state = State.init(a, std.testing.io);
+    defer state.deinit();
+    var t: ui.Tester = undefined;
+    try setup(&state, &t);
+    defer t.deinit();
+    const s = &state.workspace.chat;
+    s.visible = true;
+    s.thinking_enabled = true;
+    s.thinking_level = 2;
+    t.settle(0.15);
+    try t.screenshot(".zig-cache/chat-footer-preview.png");
+    try expect(t.hasText("思考·高"));
+    try expect(t.hasText("Agent"));
+    try expect(s.contextEstimate() > 0);
+    try t.clickText("思考·高");
+    t.settle(0.1);
+    try expect(!s.thinking_enabled and t.hasText("思考"));
+}
+
 test "Magpie 切换模型后清空历史，立即输入只进入新对话" {
     var state = State.init(a, std.testing.io);
     defer state.deinit();

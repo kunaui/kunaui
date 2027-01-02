@@ -31,6 +31,7 @@ pub fn dismiss(w: *workspace.Workspace, c: *@import("nanoui").ui.Context) void {
         c.changed = true;
         return;
     }
+    if (w.dialog == .pseudo_patch) w.arm_edit.expression.cancel();
     if (w.dialog == .arm_edit or w.dialog == .patches) w.arm_edit.cancel();
     w.rename_target = null;
     if (w.dialog == .export_output) w.output.exporter.close(w.engine.gpa);
@@ -76,6 +77,7 @@ pub fn open(w: *workspace.Workspace, dialog: workspace.Dialog) void {
     if (dialog == .export_output and !w.output.canExport(w)) return;
     if ((dialog == .mcp or dialog == .pane_links) and (w.inventory == null or w.database != null or w.loading == .functions)) return;
     if (dialog == .selection_explain and @import("mcp_selection.zig").selectedPage(w) == null) return;
+    if (dialog == .pseudo_patch and !@import("pseudo_patch.zig").available(w)) return;
     if (dialog == .arm_edit and !@import("arm_edit.zig").eligible(w)) return;
     if (dialog == .debugger and !@import("debug_ui.zig").available(w, .debugger)) return;
     if (dialog == .frame and (w.database != null or w.loading == .functions or !@import("variables.zig").eligible(w))) return;
@@ -84,7 +86,7 @@ pub fn open(w: *workspace.Workspace, dialog: workspace.Dialog) void {
     w.dialog_error = null;
     w.input.clear();
     switch (dialog) {
-        .objc, .arm_edit, .patches, .vtables, .memory, .il2cpp, .il2cpp_diagnostics, .il2cpp_diff, .overview, .toolbar, .help, .discard, .recent, .resume_session, .existing, .recovery, .colors, .home, .evidence => {},
+        .objc, .arm_edit, .pseudo_patch, .patches, .vtables, .memory, .il2cpp, .il2cpp_diagnostics, .il2cpp_diff, .overview, .toolbar, .help, .discard, .recent, .resume_session, .existing, .recovery, .colors, .home, .evidence => {},
         .tasks => unreachable,
         .pane_links, .enum_display, .union_choice, .make_function, .make_code, .undefine => {},
         .names, .pointer_guess, .remove_function => {},
@@ -173,7 +175,7 @@ pub fn open(w: *workspace.Workspace, dialog: workspace.Dialog) void {
             w.il2cpp_reports.open(w, from_browser);
             if (dialog == .il2cpp_diagnostics) w.load();
         },
-        .lifetime, .pcode, .indirect, .switches, .abi_evidence, .paths, .find, .memory, .vtables, .objc, .structures, .names, .pointer_guess, .offset_view, .make_function, .make_code, .define_data => {
+        .pseudo_patch, .lifetime, .pcode, .indirect, .switches, .abi_evidence, .paths, .find, .memory, .vtables, .objc, .structures, .names, .pointer_guess, .offset_view, .make_function, .make_code, .define_data => {
             w.find_attempted = .empty;
             switch (dialog) {
                 .memory => @import("memory_layout.zig").open(w),
@@ -188,6 +190,7 @@ pub fn open(w: *workspace.Workspace, dialog: workspace.Dialog) void {
                 .paths => @import("call_paths.zig").open(w),
                 .lifetime => @import("lifetime.zig").open(w),
                 .indirect => @import("indirect.zig").open(w),
+                .pseudo_patch => w.arm_edit.expression.open(w),
                 .pcode => w.pcode.open(w),
                 .switches => @import("switches.zig").open(w),
                 .abi_evidence => @import("abi_evidence.zig").open(w),
@@ -203,6 +206,12 @@ pub fn open(w: *workspace.Workspace, dialog: workspace.Dialog) void {
 pub fn next(w: *workspace.Workspace) ?@import("kuna.zig").Kind {
     const mode = w.dialog orelse return null;
     const kinds: []const @import("kuna.zig").Kind = switch (mode) {
+        .pseudo_patch => if (w.cached(.graph)) |g| blk: {
+            for (g.blocks) |block| {
+                if (block.start == w.current.address and block.instructions.len > 0 and block.instructions[0].address == block.start) break :blk &.{.object};
+            }
+            break :blk &.{ .object, .assembly };
+        } else &.{ .object, .graph, .assembly },
         .lifetime, .pcode => &.{.graph},
         .indirect => &.{ .object, .assembly },
         .paths, .switches => &.{.calls},

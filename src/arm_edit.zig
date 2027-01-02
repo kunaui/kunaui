@@ -9,11 +9,14 @@ const v = @import("style.zig");
 
 pub const State = struct {
     line: @import("arm_inline.zig").State = .{},
+    expression: @import("pseudo_patch.zig").State = .{},
     source: ?patch.Original = null,
     patches: @import("arm_changes.zig").Store = .{},
     segment: @import("segment_form.zig").Form = .{},
     segment_address: u64 = 0,
     segment_offset: u64 = 0,
+    text_padding: bool = false,
+    shift: u64 = 0,
     written: ui.TextBuffer = .{},
     cursor: usize = 0,
     reveal: bool = false,
@@ -32,6 +35,7 @@ pub const State = struct {
     pub fn deinit(s: *State, a: std.mem.Allocator) void {
         s.cancel();
         s.line.input.deinit();
+        s.expression.deinit();
         s.patches.deinit(a);
         s.segment.deinit();
         s.written.deinit();
@@ -64,7 +68,12 @@ pub const State = struct {
             s.written.set(path);
             s.segment_address = job.segment_address;
             s.segment_offset = job.segment_offset;
-            if (job.addition) |spec| {
+            s.text_padding = job.text_padding;
+            s.shift = job.shift;
+            if (job.shift != 0) w.output.add(w, false, "已重建 Mach-O · 地址 +0x{x} · 原签名已移除", .{job.shift});
+            if (job.text_padding) {
+                w.output.add(w, false, "已写入 {d} 条补丁，复用 __TEXT 填充 · VA 0x{x} · {s}", .{ job.batch.len, job.segment_address, path });
+            } else if (job.addition) |spec| {
                 w.output.add(w, false, "已写入 {d} 条补丁和新段 {s} · VA 0x{x} · {d} B · {s}", .{ job.batch.len, spec.name, job.segment_address, spec.size, path });
             } else w.output.add(w, false, "已写入 {d} 条汇编补丁 · {s}", .{ job.batch.len, path });
             return;
@@ -103,7 +112,7 @@ pub const State = struct {
     }
 };
 
-fn message(err: anyerror) []const u8 {
+pub fn message(err: anyerror) []const u8 {
     return switch (err) {
         error.NoAssembler => "未找到 llvm-mc，请安装 LLVM，或将 KUNA_LLVM_MC 设为绝对路径。Finder 启动时也会检查 Homebrew LLVM。",
         error.InvalidInstruction => "请输入一条 ARM64 指令，不支持标签、注释和汇编指令以外的语句。",
@@ -118,6 +127,10 @@ fn message(err: anyerror) []const u8 {
         error.AmbiguousMapping => "该地址对应多个文件位置，无法安全修改。",
         error.MappingChanged => "文件偏移与原文件映射不一致，未写出副本。",
         error.OverlappingPatches => "补丁与其他补丁或新段涉及的文件区域重叠。",
+        error.SegmentConflict => "伪代码补丁共用一个可执行段，请取消额外的数据段。",
+        error.EncryptedBinary => "无法修改加密的 Mach-O 文件。",
+        error.UnsupportedRebuild => "此 Mach-O 的重定位或元数据不支持安全重建，未写出副本。",
+        error.AmbiguousHeaderReference => "无法确定 ARM64 指令引用的是文件头还是代码，已停止重建。",
         error.InvalidSegmentName => "段名限 1–8 个英文字母、数字、下划线或点。",
         error.InvalidSegmentSize => "段大小为 1–67108864 字节，支持十进制或 0x 十六进制。",
         error.NoHeaderSpace => "文件头没有足够的空闲空间容纳新段，未写出副本。",
@@ -142,9 +155,10 @@ pub fn selected(w: *const W) ?kuna.Instruction {
     const obj = (w.cached(.object) orelse return null).object orelse return null;
     if (!std.ascii.eqlIgnoreCase(obj.arch, "aarch64") and !std.ascii.eqlIgnoreCase(obj.arch, "arm64")) return null;
     if (!std.ascii.eqlIgnoreCase(obj.format, "elf") and !std.ascii.eqlIgnoreCase(obj.format, "macho")) return null;
-    const page = w.cached(.assembly) orelse return null;
+    const page = w.originalPage(.assembly) orelse return null;
     const ins = page.instructions[page.instructionAt(w.selected_address) orelse return null];
     if (ins.address != w.selected_address or ins.address % 4 != 0 or ins.bytes.len != 8) return null;
+    if (w.arm_edit.patches.find(ins.address)) |p| if (p.region != null) return null;
     return ins;
 }
 
@@ -283,7 +297,8 @@ fn showRows(w: *W, c: *C, narrow: bool) bool {
         defer row.end();
         const header = ui.div(c).row().wFull().itemsCenter().gap(12).clip();
         v.mono(c, c.print("0x{x:0>8}", .{p.address}), 13, if (active) v.accent else v.muted);
-        ui.text(c, p.text, .{ .mono = true, .color = v.ink, .size = 14, .truncate = .ellipsis });
+        const label = if (p.region) |r| if (r.method) |m| std.mem.sliceTo(std.mem.trimStart(u8, m.code, " \r\n\t"), '\n') else p.text else p.text;
+        ui.text(c, label, .{ .mono = true, .color = v.ink, .size = 14, .truncate = .ellipsis });
         if (!narrow) {
             v.space(c);
             v.mono(c, c.print("+0x{x}", .{p.offset}), 12, v.faint);
@@ -293,6 +308,7 @@ fn showRows(w: *W, c: *C, narrow: bool) bool {
         v.mono(c, bytesText(c, p.before), 12, v.muted);
         v.text(c, "→", 12, v.faint);
         v.mono(c, bytesText(c, p.after), 12, v.mint);
+        if (p.region) |r| v.text(c, if (r.moved()) r.name else c.print("{d} B 原地", .{p.size()}), 12, v.gold);
         bytes.end();
         if (row.clicked()) {
             s.confirming = false;
@@ -334,7 +350,9 @@ pub fn list(w: *W, c: *C) void {
         return;
     }
     const heading = ui.div(c).row().wFull().itemsCenter().gap(10).clip();
-    v.text(c, c.print("{d} 条补丁 · {d} 字节", .{ entries.len, entries.len * 4 }), 13, v.ink);
+    var total: u64 = 0;
+    for (entries) |e| total += e.size();
+    v.text(c, c.print("{d} 条补丁 · {d} 字节", .{ entries.len, total }), 13, v.ink);
     v.space(c);
     v.text(c, if (w.offline) "离线" else std.fs.path.basename(w.inventory.?.request.path), 12, v.muted);
     heading.end();
@@ -390,7 +408,7 @@ fn patchRows(w: *W, c: *C, narrow: bool) bool {
             jump(w, c, p);
             return true;
         }
-        if (!w.offline and v.button(c, "", "重新编辑", "", false)) {
+        if (p.region == null and !w.offline and v.button(c, "", "重新编辑", "", false)) {
             editRow(w, p);
             return true;
         }
@@ -407,7 +425,15 @@ fn patchRows(w: *W, c: *C, narrow: bool) bool {
 fn output(w: *W, c: *C, narrow: bool) void {
     const s = &w.arm_edit;
     if (w.offline) return v.text(c, "请重新关联原文件后再写入二进制。", 13, v.gold);
-    if (s.segment.view(c, narrow)) {
+    const code = @import("arm_region.zig").addition(s.patches.rows.items) catch unreachable;
+    if (code) |spec| {
+        v.text(c, c.print("{s} · RX · {d} 字节 · 伪代码补丁", .{ if (s.text_padding and s.written.text().len != 0) "__TEXT" else spec.name, spec.size }), 13, v.mint);
+        if (s.segment.enabled) {
+            v.text(c, "本次写入只能创建一个段。", 13, v.gold);
+            if (v.button(c, "", "取消额外的数据段", "", false)) s.segment.enabled = false;
+            return;
+        }
+    } else if (s.segment.view(c, narrow)) {
         w.dialog_error = null;
         s.written.clear();
     }
@@ -419,7 +445,7 @@ fn output(w: *W, c: *C, narrow: bool) void {
     if (w.dialog_error) |err| {
         ui.text(c, err, .{ .size = 13, .color = v.gold, .wrap = true });
     } else if (s.written.text().len > 0) {
-        const result = if (s.segment.enabled) c.print("新段 {s} · VA 0x{x} · 文件偏移 0x{x}", .{ s.segment.name.text(), s.segment_address, s.segment_offset }) else "已写入全部补丁，原文件保持不变。";
+        const result = if (s.shift != 0) c.print("已重建 Mach-O · 地址 +0x{x} · 新段 VA 0x{x}", .{ s.shift, s.segment_address }) else if (s.text_padding) c.print("复用 __TEXT 填充 · VA 0x{x} · 文件偏移 0x{x}", .{ s.segment_address, s.segment_offset }) else if (code != null or s.segment.enabled) c.print("新段 {s} · VA 0x{x} · 文件偏移 0x{x}", .{ if (code) |spec| spec.name else s.segment.name.text(), s.segment_address, s.segment_offset }) else "已写入全部补丁，原文件保持不变。";
         ui.text(c, result, .{ .size = 13, .color = v.mint, .wrap = true });
     } else {
         ui.text(c, "只写新文件，原文件不变。副本的原代码签名将失效。", .{ .size = 12, .color = v.muted, .wrap = true });

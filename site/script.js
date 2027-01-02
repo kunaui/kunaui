@@ -5,8 +5,11 @@ const languageCatalog = {
     toggle: 'EN',
     menuOpen: '打开菜单',
     menuClose: '关闭菜单',
+    splitAlt: 'Kunaui 分屏工作区同时显示反汇编、伪代码和十六进制视图',
+    resultAlt: 'near_leaf 应用补丁后，左侧显示 mov、ret 和 NOP，右侧重新反编译为 return 1;',
     analysisAlt: 'Kunaui 反汇编视图列出每条指令及其地址',
     hexAlt: 'Kunaui 十六进制视图按地址显示原始字节',
+    projectsAlt: 'Kunaui 同时打开 baseline.kdb 和 candidate.kdb 两个项目标签，当前显示 candidate.kdb 的 wide_zero 函数',
     copied: '已复制',
     copyFailed: '复制失败'
   },
@@ -14,9 +17,10 @@ const languageCatalog = {
     lang: 'en',
     toggle: '中',
     switchLanguage: 'Switch to Chinese',
-    title: 'Kunaui · Native desktop binary analysis',
-    description: 'Download Kunaui for Linux, macOS or Windows, or build it from source. Compare disassembly, pseudocode, control flow and raw bytes by address.',
-    summary: 'Compare disassembly, pseudocode, control flow and raw bytes at the same address on Linux, macOS and Windows.',
+    title: 'Kunaui · Edit pseudocode to patch ARM64 binaries',
+    description: 'Change one line or rewrite a function in Kunaui. Preview ARM64 assembly, decompile the patched code and export a copy of an Android ELF64 or unencrypted iOS Mach-O binary.',
+    summary: 'Edit pseudocode, preview ARM64 instructions and decompile the patched machine code. Export a copy and keep the original intact.',
+    patchNav: 'Patching',
     locale: 'en_US',
     alternateLocale: 'zh_CN',
     skip: 'Skip to main content',
@@ -32,25 +36,36 @@ const languageCatalog = {
     download: 'Download Kunaui',
     about: 'Native desktop binary analysis built with nanoui.',
 
-    eyebrow: 'Native binary analysis',
-    heroTitle: 'Read the logic',
-    heroAccent: 'in machine code.',
-    heroText: 'Select an address in Kunaui to see the matching disassembly, pseudocode, control flow graph and raw bytes together.',
-    viewWorkspace: 'View workspace',
-    supported: 'Supports',
+    eyebrow: 'Android and iOS · ARM64 binaries',
+    heroTitle: 'Edit pseudocode.',
+    heroAccent: 'Patch the binary.',
+    heroText: 'Change a return value or rewrite a whole function in Kunaui. Preview the ARM64 assembly, apply the patch and check the new decompilation.',
+    viewPatch: 'See an example',
+    supported: 'Runs on',
     guide: 'User guide',
-    heroArt: 'Kunaui highlights matching disassembly and pseudocode for the joined function',
-    analysis: 'Analysis / joined',
-    functions: 'FUNCTIONS',
-    disassembly: 'DISASSEMBLY',
-    pseudocode: 'PSEUDOCODE',
-    syncGroup: 'Sync group A',
-    views: '3 views',
-    bytes: '44 bytes',
-    caption: 'One function in two views',
-    taglineKicker: 'Synchronized panes',
-    tagline: 'Select an instruction.',
-    taglineEnd: 'Compare its pseudocode and bytes.',
+    pseudoDiff: 'Pseudocode diff',
+    generated: 'Compiler output',
+    inPlace: 'In place',
+    patchKicker: 'Worked example · leaf.so',
+    tagline: 'Change one return value.',
+    taglineEnd: 'Watch the branch disappear.',
+    fullImage: 'Open full screenshot',
+    patchTabs: 'Patch screenshots',
+    editStep: 'Press F5 to open pseudocode. Use Alt+E for one line or Alt+Shift+E for the whole function. Here we return 1 instead of v1.',
+    previewTitle: 'Preview the assembly',
+    previewText: 'Press Ctrl+Enter in the function editor. The compiler drops the unused branch. The new instructions take 8 bytes and NOPs fill the remaining 20.',
+    previewAlt: 'Kunaui shows near_leaf returning 1 and the resulting mov w0, #1 and ret instructions',
+    resultTitle: 'Decompile again',
+    resultText: 'After you apply the patch, F5 decompiles the new machine code automatically. Compare the single return statement with the assembly on the left.',
+    resultAlt: 'Patched near_leaf with mov, ret and NOPs on the left and a single return statement on the right',
+    exportStep: 'Kunaui saves patches in the database with undo and redo. Press Ctrl+P to export a copy and keep the original file intact.',
+    growthKicker: 'Automatic expansion',
+    growthTitle: 'What if the new code is longer?',
+    growthText: 'If the new instructions need more than the 28 bytes in this example, name the segment when prompted. Kunaui places the code in an executable segment and generates the branches. Check their targets in the assembly preview before applying the patch.',
+    growthInline: 'Local edit',
+    growthInlineText: 'Execution branches to the new code, then jumps back to the first instruction after the replaced block.',
+    growthWhole: 'Whole function',
+    growthWholeText: 'The original entry point branches to the new function body, which returns directly to the caller.',
     overviewKicker: 'Reverse engineering',
     overviewTitle: 'Trace an instruction back to its caller',
     overviewText: 'Find the entry point, follow the calls it makes and check your interpretation against the original bytes.',
@@ -62,7 +77,7 @@ const languageCatalog = {
     aiText: 'Preview the code or functions you attach to a question. Review each suggestion before deciding whether to apply it.',
 
     workspaceKicker: 'Workspace preview',
-    workspaceTitle: 'Compare views at one address',
+    workspaceTitle: 'Inspect code in split views and compare versions in tabs',
     workspaceNote: 'Screenshots from Kunaui’s offscreen preview.',
     stageNav: 'Workspace screenshots',
     splitTitle: 'Split workspace',
@@ -74,6 +89,17 @@ const languageCatalog = {
     hexTitle: 'Hex view',
     hexText: 'Check the raw bytes at an address',
     hexAlt: 'Kunaui displays the raw bytes at each address in the hex view',
+    projectsTitle: 'Project tabs',
+    projectsText: 'Switch between two versions in one window',
+    projectsAlt: 'Kunaui has baseline.kdb and candidate.kdb open in tabs, with wide_zero visible in candidate.kdb',
+    mcpKicker: 'MCP connection',
+    mcpTitle: 'Ask AI to compare functions across versions',
+    mcpSetup: 'Press Ctrl+Alt+Shift+M and start the service with the default name main. Use this command in your MCP client to connect to the visible .kdb without specifying a file path.',
+    copyMcp: 'Copy MCP connection command',
+    projectTabsHeading: 'One window, multiple projects',
+    projectTabsBody: 'Press Ctrl+Shift+N for a new tab, then Ctrl+O to open another .kdb. Each project keeps its own navigation history, annotations and AI conversations.',
+    comparisonHeading: 'Read-only access to other tabs',
+    comparisonBody: 'Ask AI which functions moved, then check the disassembly in both versions. The MCP client can query cached analysis in other tabs without switching your view or editing those projects.',
 
     downloadSteps: 'Sign in to GitHub and open the latest successful Desktop run on main. Under Artifacts at the bottom of the summary, download the ZIP for your computer.',
     openBuilds: 'View builds on GitHub Actions',
@@ -98,7 +124,11 @@ const languageCatalog = {
     copied: 'Copied',
     copyFailed: 'Copy failed',
 
-    faqTitle: 'Builds, data and privacy',
+    faqTitle: 'Patches, builds and privacy',
+    formatQuestion: 'Which binaries support pseudocode editing?',
+    formatAnswer: 'Kunaui supports ARM64 binaries in Android ELF64 and unencrypted iOS Mach-O format. Install Clang locally to compile whole functions. Check inferred types and signatures and add declarations as needed. You may need to sign the exported binary separately.',
+    spaceQuestion: 'What if the new code needs more space?',
+    spaceAnswer: 'Patches that fit in place need no segment name. NOPs fill any spare space. If the instructions need more room, enter a segment name. Kunaui places the code in an executable segment and branches to it from the original location. The preview explains if the file layout or branch range prevents safe expansion.',
     kunaQuestion: 'Do I need to download Kuna separately?',
     kunaAnswer: 'No. The Kunaui repository includes the Kuna engine source, SLEIGH processor specifications and test fixtures.',
     networkQuestion: 'Does the first build need an internet connection?',
@@ -109,8 +139,8 @@ const languageCatalog = {
     chatAnswer: 'By default, the configured service receives your question and up to four recent exchanges, which may include code you sent earlier. It may also receive attached selections, functions, analysis scope and tool results.',
     layoutQuestion: 'Can I restore my workspace layout?',
     layoutAnswer: 'Yes. Save the layout, sync groups and edit history in a .kdb file. Reopen the database to pick up where you left off.',
-    editQuestion: 'Can I decompile a function again after editing its pseudocode?',
-    editAnswer: 'Yes. You need the original file to decompile again. You can still edit annotations and review or undo changes offline.',
+    editQuestion: 'Why does the decompiled code differ from my draft?',
+    editAnswer: 'F5 decompiles the patched machine code. The compiler may have removed unused variables and branches. Press Alt+Shift+E to reopen your saved draft. Decompilation requires the original file.',
     finalKicker: 'Start analyzing',
     finalTitle: 'Open your first binary',
     footerDownload: 'Download',
@@ -169,9 +199,7 @@ function preferredLanguage() {
 const languageToggle = document.querySelector('[data-language-toggle]')
 const menuToggle = document.querySelector('[data-menu-toggle]')
 const mobileMenu = document.querySelector('[data-mobile-menu]')
-const stageImage = document.querySelector('[data-stage-image]')
-const stageLabel = document.querySelector('[data-stage-label]')
-const stageTabs = [...document.querySelectorAll('[data-stage]')]
+const galleries = document.querySelectorAll('.workspace-stage')
 const schema = document.querySelector('script[type="application/ld+json"]')
 const software = schema && JSON.parse(schema.textContent)
 let current
@@ -194,7 +222,18 @@ function applyLanguage(language) {
     schema.textContent = JSON.stringify(software)
   }
   if (mobileMenu) updateMenuLabel()
-  if (stageImage) updateStageText(document.querySelector('[data-stage][aria-selected="true"]'))
+  for (const gallery of galleries) updateStageText(gallery, gallery.querySelector('[aria-selected="true"]'))
+  for (const line of document.querySelectorAll('[data-tagline] > span')) {
+    if (!('Segmenter' in Intl)) break
+    const text = current[line.dataset.i18n]
+    const words = new Intl.Segmenter(language, { granularity: 'word' }).segment(text)
+    line.replaceChildren(...Array.from(words, ({ segment, index }) => {
+      const word = document.createElement('span')
+      word.textContent = segment
+      word.style.transitionDelay = `${index * (language === 'zh' ? 60 : 20)}ms`
+      return word
+    }))
+  }
   for (const button of document.querySelectorAll('[data-copy][data-status]')) updateCopyStatus(button)
 }
 
@@ -251,41 +290,49 @@ const updateHeader = () => header.classList.toggle('is-scrolled', window.scrollY
 updateHeader()
 window.addEventListener('scroll', updateHeader, { passive: true })
 
-function updateStageText(tab) {
-  stageLabel.textContent = tab.querySelector('strong').textContent
-  stageImage.alt = current[tab.dataset.alt]
+function updateStageText(gallery, tab) {
+  gallery.querySelector('[data-stage-label]').textContent = tab.querySelector('strong').textContent
+  gallery.querySelector('[data-stage-image]').alt = current[tab.dataset.alt]
+  const detail = gallery.querySelector('[data-patch-detail]')
+  if (detail) detail.textContent = tab.querySelector('small').textContent
 }
 
-function selectStage(tab) {
-  for (const candidate of stageTabs) {
-    const selected = candidate === tab
-    candidate.classList.toggle('is-active', selected)
-    candidate.setAttribute('aria-selected', String(selected))
-    candidate.tabIndex = selected ? 0 : -1
-  }
-  document.getElementById('stage-panel').setAttribute('aria-labelledby', tab.id)
+for (const gallery of galleries) {
+  const tabs = [...gallery.querySelectorAll('[data-stage]')]
+  const image = gallery.querySelector('[data-stage-image]')
+  const fullImage = image.closest('a')
+  const count = gallery.querySelector('[data-stage-count]')
   const number = value => String(value).padStart(2, '0')
-  document.querySelector('[data-stage-count]').textContent = `${number(Number(tab.dataset.stage) + 1)} / ${number(stageTabs.length)}`
-  stageImage.src = tab.dataset.image
-  updateStageText(tab)
-}
-
-stageTabs.forEach((tab, index) => {
-  tab.addEventListener('click', () => selectStage(tab))
-  tab.addEventListener('keydown', event => {
-    let next
-    switch (event.key) {
-      case 'Home': next = 0; break
-      case 'End': next = stageTabs.length - 1; break
-      case 'ArrowLeft': case 'ArrowUp': next = (index + stageTabs.length - 1) % stageTabs.length; break
-      case 'ArrowRight': case 'ArrowDown': next = (index + 1) % stageTabs.length; break
-      default: return
+  function selectStage(tab) {
+    for (const candidate of tabs) {
+      const selected = candidate === tab
+      candidate.classList.toggle('is-active', selected)
+      candidate.setAttribute('aria-selected', String(selected))
+      candidate.tabIndex = selected ? 0 : -1
     }
-    event.preventDefault()
-    stageTabs[next].focus()
-    selectStage(stageTabs[next])
+    gallery.querySelector('[role="tabpanel"]').setAttribute('aria-labelledby', tab.id)
+    if (count) count.textContent = `${number(tabs.indexOf(tab) + 1)} / ${number(tabs.length)}`
+    image.src = tab.dataset.image
+    if (fullImage) fullImage.href = tab.dataset.image
+    updateStageText(gallery, tab)
+  }
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectStage(tab))
+    tab.addEventListener('keydown', event => {
+      let next
+      switch (event.key) {
+        case 'Home': next = 0; break
+        case 'End': next = tabs.length - 1; break
+        case 'ArrowLeft': case 'ArrowUp': next = (index + tabs.length - 1) % tabs.length; break
+        case 'ArrowRight': case 'ArrowDown': next = (index + 1) % tabs.length; break
+        default: return
+      }
+      event.preventDefault()
+      tabs[next].focus()
+      selectStage(tabs[next])
+    })
   })
-})
+}
 
 function updateCopyStatus(button) {
   const status = button.dataset.status

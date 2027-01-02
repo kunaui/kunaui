@@ -171,8 +171,11 @@ test "虚调用注释 · AArch64 保留 this 链尾调，补丁覆盖追踪起�
     const note = w.indirect.annotations(w, w.page().?).?.at(w, 0).?;
     try expect(note.site == 4104 and note.pos.table == 1 and note.pos.slot == 1);
     try w.arm_edit.patches.restore(a, &.{.{ .address = 4096, .offset = 0, .before = .{ 8, 0, 64, 249 }, .after = .{ 31, 32, 3, 213 }, .text = "nop" }}, 4);
-    try expect(w.indirect.annotations(w, w.page().?).?.at(w, 0) == null);
-    try expect(w.indirect.annotations(w, w.cached(.assembly).?).?.at(w, 2) == null);
+    const patched = w.cached(.assembly).?;
+    try expect(std.mem.eql(u8, patched.instructions[0].mnemonic, "nop"));
+    // The patched listing no longer has a receiver load, so no method is inferred.
+    try expect(w.indirect.annotations(w, w.page().?) == null);
+    try expect(w.indirect.annotations(w, patched) == null);
 }
 
 test "虚调用注释 · ELF 单独打开伪代码自动取得汇编，未知接收者不凭偏移猜表" {

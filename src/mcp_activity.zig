@@ -42,7 +42,10 @@ pub const Entry = struct {
 
     pub fn title(e: *const Entry) []const u8 {
         const name_ = e.name();
+        if (std.meta.stringToEnum(@import("mcp_analysis.zig").Tool, name_)) |tool| return tool.label();
         if (eq(u8, name_, "get_shared_selection")) return "读取共享选区";
+        if (eq(u8, name_, "resources/read")) return "读取工作区资源";
+        if (std.meta.stringToEnum(@import("agent_databases.zig").Tool, name_)) |tool| return tool.label();
         if (std.meta.stringToEnum(@import("mcp_source.zig").Tool, name_)) |tool| return switch (tool) {
             .rename_variable => "重命名变量",
             .set_variable_type => "修改变量类型",

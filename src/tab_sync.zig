@@ -91,7 +91,8 @@ pub const Viewport = struct {
 
     // 非活动组也能滚动，按本组函数取映射。
     fn page(self: Viewport, w: *const W, kind: kuna.Kind) ?*kuna.Snapshot {
-        return w.pages.get(.{ .kind = kind, .address = self.owner });
+        const raw = w.pages.get(.{ .kind = kind, .address = self.owner }) orelse return null;
+        return @import("patch_view.zig").page(w, raw);
     }
 
     fn address(self: Viewport, w: *const W, row: usize) ?u64 {

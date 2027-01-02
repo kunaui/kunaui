@@ -18,6 +18,7 @@ const eql = std.mem.eql;
 pub const Selection = struct {
     token: ?usize = null,
     cast: ?casts.Hit = null,
+    caret: ?casts.Hit = null,
     reveal: ?usize = null,
     pending_follow: bool = false,
     ambiguous: bool = false,
@@ -167,7 +168,7 @@ pub fn previewLine(w: *const W, c: *C, page: *const kuna.Snapshot, i: usize, cur
     const style = w.fonts.active.source.style();
     const box = ui.div(c).row().grow().itemsCenter();
     defer box.end();
-    ui.richText(c, visible.text, visible.spans, style);
+    ui.richText(c, visible.text, if (tokens.len == 0) @import("pseudo_patch.zig").lineColors(c, visible.text) else visible.spans, style);
     if (!clicked) return null;
     const x = if (c.rects.get(box.id())) |r| c.input.mouse.x - r.x else -1;
     const part = hit(c, visible.text, visible.spans, x, style);
@@ -218,7 +219,8 @@ pub fn line(w: *W, c: *C, page: *const kuna.Snapshot, i: usize, clicked: bool) b
     }
     const print_style = w.fonts.active.source.style();
     const spans = @import("pseudo_search.zig").highlight(w, c, page, i, visible);
-    ui.richText(c, visible.text, spans, print_style);
+    const plain = tokens.len == 0 and spans.ptr == visible.spans.ptr;
+    ui.richText(c, visible.text, if (plain) @import("pseudo_patch.zig").lineColors(c, visible.text) else spans, print_style);
     @import("inline_notes.zig").draw(w, c, page, i);
     // 编辑时不弹出遮住输入框的符号预览，仍允许点击代码切换目标。
     if (!clicked and w.listing.comment.target != null) return false;
@@ -229,6 +231,7 @@ pub fn line(w: *W, c: *C, page: *const kuna.Snapshot, i: usize, clicked: bool) b
     const x = if (rect) |r| c.input.mouse.x - r.x else -1;
     const part = hit(c, visible.text, visible.spans, x, print_style);
     var cast: ?casts.Hit = null;
+    var caret_column: usize = if (x < 0) 0 else page.lines[i].len;
     if (part) |index| {
         if (over and visible.marker(index) != null) c.cursor = .hand;
         if (clicked) {
@@ -241,6 +244,7 @@ pub fn line(w: *W, c: *C, page: *const kuna.Snapshot, i: usize, clicked: bool) b
                     return false;
                 }
             } else if (visible.column(c, page, i, index, x, print_style)) |column| {
+                caret_column = column;
                 const text = page.lines[i];
                 const paren = column < text.len and (text[column] == '(' or text[column] == ')');
                 if (tokens.len != 0 and tokens[visible.token(index).?].local()) cast = .{ .generation = page.generation, .line = i, .column = column };
@@ -260,7 +264,8 @@ pub fn line(w: *W, c: *C, page: *const kuna.Snapshot, i: usize, clicked: bool) b
         }
     };
     if (!clicked) return false;
-    w.source = .{ .cast = cast };
+    // 类型转换可能定位到整个括号组，编辑仍保留实际点击的源码列。
+    w.source = .{ .cast = cast, .caret = .{ .generation = page.generation, .line = i, .column = caret_column } };
     if (target) |t| {
         if (selectable(t)) {
             w.source.token = page.index.starts[i] + pos.?;
@@ -455,6 +460,9 @@ pub fn footer(w: *W, c: *C, page: *const kuna.Snapshot, width: f32) void {
     const small = width < 620;
     const row = ui.div(c).row().wFull().h(34).itemsCenter().gap(6);
     const label = ui.div(c).row().grow().clip().itemsCenter().gap(7);
+    if (w.arm_edit.patches.method(page.request.address) != null) {
+        if (action(c, if (small) "已修改" else "已修改 · 查看方法", w.keys.hint(.pseudo_patch), true)) w.openDialog(.pseudo_patch);
+    }
     if (t) |token| {
         if (!small and local) v.mono(c, page.index.typeOf(token), 12, v.purple);
         if (data) |addr| {

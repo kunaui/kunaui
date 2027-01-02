@@ -33,7 +33,7 @@ pub fn open(w: *W, c: *ui.Context, row: anytype, kind: Kind, index: usize) bool 
     return true;
 }
 
-const Action = enum { arm_edit, assembly, pseudo, graph, calls, tree, hex, refs, usages, copy, copy_line, literal, bytes, address, rename, retype, comment, mark, follow, undo, redo, source_diff, visit, groups, review, colors, listing_search, compare, previous_mapping, next_mapping, fold, pin_refs, copy_selection, share_selection, ask_chat, copy_ascii, inspect, views, formats, organize, plain_address, decimal_address, number_format, expression, arguments, structures, bounds, define_data, make_code, make_function, undefine, offset_view, remove_function, reanalyze, pointer_guess, split_local, merge_local, local_label, union_choice, expr_cast, recover_proto, arm_inline, inline_comment, switches, abi_evidence, lifetime, data_flow, indirect, xref_graph, simplify, pcode };
+const Action = enum { arm_edit, pseudo_patch, assembly, pseudo, graph, calls, tree, hex, refs, usages, copy, copy_line, literal, bytes, address, rename, retype, comment, mark, follow, undo, redo, source_diff, visit, groups, review, colors, listing_search, compare, previous_mapping, next_mapping, fold, pin_refs, copy_selection, share_selection, ask_chat, copy_ascii, inspect, views, formats, organize, plain_address, decimal_address, number_format, expression, arguments, structures, bounds, define_data, make_code, make_function, undefine, offset_view, remove_function, reanalyze, pointer_guess, split_local, merge_local, local_label, union_choice, expr_cast, recover_proto, arm_inline, inline_comment, switches, abi_evidence, lifetime, data_flow, indirect, xref_graph, simplify, pcode };
 const Group = enum { display, navigate, inspect, edit, copy };
 
 pub const Item = struct {
@@ -50,7 +50,7 @@ pub const Item = struct {
             .number_format => .display,
             .assembly, .pseudo, .graph, .calls, .tree, .hex, .follow, .visit, .previous_mapping, .next_mapping, .views => .navigate,
             .refs, .pin_refs, .usages, .listing_search, .compare, .source_diff, .inspect, .fold, .expression, .arguments, .structures, .switches, .abi_evidence, .lifetime, .data_flow, .indirect, .xref_graph, .simplify, .pcode => .inspect,
-            .rename, .retype, .comment, .inline_comment, .mark, .groups, .review, .colors, .undo, .redo, .arm_edit, .organize, .bounds, .define_data, .make_code, .make_function, .undefine, .offset_view, .remove_function, .reanalyze, .pointer_guess, .merge_local, .split_local, .local_label, .union_choice, .expr_cast, .recover_proto, .arm_inline => .edit,
+            .rename, .retype, .comment, .inline_comment, .mark, .groups, .review, .colors, .undo, .redo, .arm_edit, .pseudo_patch, .organize, .bounds, .define_data, .make_code, .make_function, .undefine, .offset_view, .remove_function, .reanalyze, .pointer_guess, .merge_local, .split_local, .local_label, .union_choice, .expr_cast, .recover_proto, .arm_inline => .edit,
             .copy, .copy_line, .literal, .bytes, .address, .copy_selection, .share_selection, .copy_ascii, .formats, .plain_address, .decimal_address => .copy,
             .ask_chat => .inspect,
         };
@@ -192,6 +192,10 @@ pub fn view(w: *W, c: *ui.Context) void {
         },
         .pseudocode => {
             const p = w.cached(.pseudocode).?;
+            if (@import("pseudo_patch.zig").available(w)) {
+                actions.add(.pseudo_patch, "编辑伪代码", .pseudo_patch);
+                if (@import("pseudo_line.zig").original(p, menu.index).len != 0) actions.add(.arm_inline, "行内编辑伪代码", .arm_inline);
+            }
             actions.add(.listing_search, "搜索伪代码", .filter);
             const mapped = p.sourceSlot(menu.index, w.selected_address) != null;
             if (mapped) address = w.selected_address;
@@ -444,7 +448,10 @@ pub fn view(w: *W, c: *ui.Context) void {
             if (kind == .functions) @import("compare.zig").setBase(w, index);
         },
         .rename, .retype => pseudo.begin(w, action == .rename),
-        .arm_inline => @import("arm_inline.zig").begin(w),
+        .arm_inline => {
+            if (kind == .pseudocode) pseudo.selectLine(w, w.cached(.pseudocode).?, index, w.selected_address);
+            @import("arm_inline.zig").begin(w);
+        },
         .recover_proto => w.openDialog(.recover_proto),
         .expr_cast => @import("expr_cast.zig").open(w),
         .undo, .redo => history.run(w, action == .redo),
@@ -457,6 +464,7 @@ pub fn view(w: *W, c: *ui.Context) void {
         .mark => w.bookmark(),
         .comment => w.openDialog(.comment),
         .inline_comment => @import("asm_comment.zig").begin(w),
+        .pseudo_patch => w.openDialog(.pseudo_patch),
         .arm_edit => w.openDialog(.arm_edit),
         .listing_search => if (kind == .pseudocode) @import("pseudo_search.zig").open(w) else w.openDialog(.listing_search),
         .groups => {

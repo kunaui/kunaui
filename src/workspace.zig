@@ -12,7 +12,7 @@ pub const Location = struct {
     byte: ?u64 = null,
     data_only: bool = false,
 };
-pub const Dialog = enum { open, evidence, selection_explain, jump, help, save, export_output, rename, comment, discard, variable, retype, signature, find, types, signatures, tasks, recent, existing, relink, backup, listing_search, fields, groups, layouts, export_code, review, palette, recovery, paths, usages, compare, db_diff, theme, home, colors, rename_field, bookmarks, toolbar, frame, resume_session, byte_search, overview, function_filters, fonts, memory, il2cpp, il2cpp_diagnostics, il2cpp_diff, vtables, objc, arm_edit, patches, debugger, pane_links, mcp, source_diff, enum_display, structures, arguments, edit_history, bounds, define_data, make_function, make_code, undefine, offset_view, names, pointer_guess, remove_function, reanalyze, split_local, merge_local, local_label, union_choice, expr_cast, recover_proto, global_type, switches, abi_evidence, lifetime, data_flow, indirect, xref_graph, pcode };
+pub const Dialog = enum { open, evidence, selection_explain, jump, help, save, export_output, rename, comment, discard, variable, retype, signature, find, types, signatures, tasks, recent, existing, relink, backup, listing_search, fields, groups, layouts, export_code, review, palette, recovery, paths, usages, compare, db_diff, theme, home, colors, rename_field, bookmarks, toolbar, frame, resume_session, byte_search, overview, function_filters, fonts, memory, il2cpp, il2cpp_diagnostics, il2cpp_diff, vtables, objc, arm_edit, pseudo_patch, patches, debugger, pane_links, mcp, source_diff, enum_display, structures, arguments, edit_history, bounds, define_data, make_function, make_code, undefine, offset_view, names, pointer_guess, remove_function, reanalyze, split_local, merge_local, local_label, union_choice, expr_cast, recover_proto, global_type, switches, abi_evidence, lifetime, data_flow, indirect, xref_graph, pcode };
 pub const Workspace = struct {
     debugger: @import("debug_session.zig").Session = .{},
     mcp: @import("mcp.zig").Server = .{},
@@ -21,6 +21,7 @@ pub const Workspace = struct {
     selection_explain: @import("selection_explain.zig").State = .{},
     engine: kuna.Engine,
     windows: ?*@import("windows.zig").Group = null,
+    host: ?*@import("project_tabs.zig").Host = null,
     toolbar: @import("toolbar.zig").State = .{},
     frame: @import("frame.zig").State = .{},
     overview: @import("overview.zig").State = .{},
@@ -206,6 +207,10 @@ pub const Workspace = struct {
     }
     pub fn cached(w: *const Workspace, kind: kuna.Kind) ?*kuna.Snapshot {
         if (kind == .references) if (@import("strings.zig").indexed(w, w.current.address, .foreground)) |p| return p;
+        const raw = w.originalPage(kind) orelse return null;
+        return @import("patch_view.zig").page(w, raw);
+    }
+    pub fn originalPage(w: *const Workspace, kind: kuna.Kind) ?*kuna.Snapshot {
         return w.pages.get(.{ .kind = kind, .address = if (kind.global()) 0 else w.current.address });
     }
     pub fn stringRefs(w: *Workspace) void {
@@ -321,6 +326,7 @@ pub const Workspace = struct {
     }
     pub fn sync(w: *Workspace) void {
         defer w.auto.schedule(w);
+        defer @import("patch_view.zig").schedule(w);
         project.sync(w);
         w.pages.notify(w);
         w.linear.sync(w);
@@ -331,6 +337,11 @@ pub const Workspace = struct {
             w.open(path);
         }
         const snap = w.engine.take() orelse return;
+        if (snap.patch_origin != null) {
+            w.loading = null;
+            @import("patch_view.zig").accept(w, snap);
+            return w.load();
+        }
         if (snap.request.kind != .functions or snap.problem != null) w.output.record(w, snap);
         w.loading = null;
         if (snap.request.kind != .functions) w.offline = snap.offline;
@@ -583,7 +594,7 @@ pub const Workspace = struct {
     pub fn load(w: *Workspace) void {
         const inv = w.inventory orelse return;
         if (w.busy() or w.database != null) return;
-        const kind = w.panels.next(w) orelse @import("dialogs.zig").next(w) orelse return;
+        const kind = w.panels.next(w) orelse @import("dialogs.zig").next(w) orelse return @import("patch_view.zig").schedule(w);
         if (w.auto.running and w.loading == kind and (kind.global() or inv.functions[w.auto.entry].address == w.current.address)) {
             // 前台接管后仍由缓存判定完成，取消时可重新调度。
             w.auto.running = false;

@@ -210,7 +210,7 @@ pub const Job = struct {
                 .structures = &w.types.managed,
                 .inventory = inv,
                 .cache = try w.pages.capture(a),
-                .edits = try w.edits.encode(a),
+                .edits = try w.edits.encodePending(a, if (w.arm_edit.patches.pending) |change| change.tx else null),
                 .session = .{
                     .history = try a.dupe(Location, w.history[0..w.length]),
                     .cursor = w.cursor,
@@ -447,6 +447,7 @@ pub fn sync(w: *@import("workspace.zig").Workspace) void {
         inv.request.path = path;
         inv.request.stamp = job.stamp;
         w.pages.relink(inv.request);
+        w.arm_edit.patches.revision +%= 1;
         w.offline = false;
         w.xrefs.stop();
         w.xrefs.failed.clear();

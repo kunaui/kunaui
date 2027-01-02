@@ -32,6 +32,41 @@ fn openLayouts(t: *ui.Tester) !void {
     t.settle(0.12);
 }
 
+fn clickSidebar(t: *ui.Tester, label: []const u8) !void {
+    for (t.ctx.a11y_items.items) |item| {
+        if (!std.mem.eql(u8, item.label, label)) continue;
+        const rect = t.ctx.nodes.items[item.node_index].rect;
+        t.click(rect.x + rect.w / 2, rect.y + rect.h / 2);
+        t.settle(0.12);
+        return;
+    }
+    return error.MissingSidebarButton;
+}
+
+test "侧栏 · 标题收起和边缘展开保留当前函数与布局" {
+    var state = State.init(a, io);
+    defer state.deinit();
+    var t: ui.Tester = undefined;
+    try setup(&state, &t, sample);
+    defer t.deinit();
+    const w = &state.workspace;
+    const address = w.current.address;
+    for ([_]bool{ false, true }) |right| {
+        w.layouts.sidebar_right = right;
+        t.settle(0.1);
+        const width = t.findText("反汇编").?.x;
+        try clickSidebar(&t, "收起函数列表");
+        try expect(w.layouts.hidden and grip(&t, right) == null);
+        if (!right) {
+            try expect(t.findText("反汇编").?.x < width);
+            try t.screenshot(".zig-cache/sidebar-collapsed.png");
+        }
+        try clickSidebar(&t, "展开函数列表");
+        try expect(!w.layouts.hidden and grip(&t, right) != null and w.current.address == address);
+        try expect(t.findText("反汇编").?.x == width);
+    }
+}
+
 test "旧数据库和命名布局缺少侧栏位置时仍从左侧恢复" {
     const layouts = @import("layouts.zig");
     var arena = std.heap.ArenaAllocator.init(a);

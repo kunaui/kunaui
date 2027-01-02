@@ -22,6 +22,7 @@ pub fn badge(w: *W, c: *C) void {
 pub fn workspace(w: *W, c: *C, comptime draw: anytype) void {
     const s = &w.chat;
     if (!s.visible) return draw(w, c);
+    if (!s.initialized) s.configure(w.engine.io);
     const width = s.codeWidth(c.size.w);
     const narrow = width == c.size.w;
     ui.key(c, "chat-layout");
@@ -135,6 +136,7 @@ fn settings(w: *W, c: *C) void {
         hint(c, s.modelName(), v.mint);
         hint(c, protocol(s), v.muted);
         hint(c, "在 Magpie 的 Agents 页面选择 Kunaui，可更换模型或断开连接。断开后恢复手动配置。", v.muted);
+        thinkingSettings(s, c, w.engine.io);
         if (v.button(c, "", "返回对话", "", true)) {
             s.settings = false;
             s.draft.focus();
@@ -160,7 +162,7 @@ fn settings(w: *W, c: *C) void {
     } else {
         hint(c, "当前不发送密钥。如需鉴权，请在启动前设置 KUNA_CHAT_URL 和 KUNA_CHAT_API_KEY。", v.muted);
     }
-    v.rule(c);
+    thinkingSettings(s, c, w.engine.io);
     hint(c, "发送时附上最近的对话。Agent 可按需查询项目，聊天记录仅保留在当前项目窗口中。", v.muted);
     if (s.ready() and (v.button(c, "", "开始对话", "", true) or input.submitted)) {
         s.settings = false;
@@ -171,6 +173,42 @@ fn settings(w: *W, c: *C) void {
 
 fn protocol(s: *const chat.State) []const u8 {
     return if (@import("chat_transport.zig").isResponses(s.endpoint())) "Responses" else "Chat Completions";
+}
+
+fn thinkingSettings(s: *chat.State, c: *C, io: std.Io) void {
+    var changed = false;
+    v.rule(c);
+    v.text(c, "思考模式", 13, v.ink);
+    hint(c, "开启后发送 reasoning_effort，Responses 接口会转换为 reasoning.effort。", v.muted);
+    const mode = ui.div(c).row().wFull().h(31).gap(5);
+    if (v.segment(c, "关闭", !s.thinking_enabled)) {
+        s.thinking_enabled = false;
+        changed = true;
+    }
+    if (v.segment(c, "开启", s.thinking_enabled)) {
+        s.thinking_enabled = true;
+        changed = true;
+    }
+    mode.end();
+    const level = ui.div(c).row().wFull().h(31).gap(5);
+    v.text(c, "强度", 12, v.muted);
+    if (v.segment(c, "低", s.thinking_level == 0)) {
+        s.thinking_level = 0;
+        changed = true;
+    }
+    if (v.segment(c, "中", s.thinking_level == 1)) {
+        s.thinking_level = 1;
+        changed = true;
+    }
+    if (v.segment(c, "高", s.thinking_level >= 2)) {
+        s.thinking_level = 2;
+        changed = true;
+    }
+    level.end();
+    if (changed) {
+        s.saveThinking(io);
+        c.changed = true;
+    }
 }
 
 fn suggestion(s: *chat.State, c: *C, title: []const u8, prompt: []const u8) void {
@@ -342,6 +380,34 @@ fn evidence(w: *W, c: *C, trace: *@import("chat_agent.zig").Trace, journal: *con
 
 const review_question = "请为附件提出函数改名、局部变量类型和注释修改建议，给出依据和可逐项审查的 kunaui 建议。";
 
+fn thinkingControl(w: *W, c: *C) void {
+    const s = &w.chat;
+    const label = if (!s.thinking_enabled) "思考" else switch (@min(s.thinking_level, 2)) {
+        0 => "思考·低",
+        1 => "思考·中",
+        else => "思考·高",
+    };
+    const control = ui.div(c).row().itemsCenter().h(24).px(5).gap(3).rounded(6).bg(if (s.thinking_enabled) v.selected else v.elevated).hover(v.hover).control().tooltip("点击切换思考强度，详细设置可在连接设置中调整", .{});
+    ui.icon(c, "sparkles", .{ .size = 10, .color = if (s.thinking_enabled) v.accent else v.muted });
+    v.text(c, label, 11, if (s.thinking_enabled) v.accent else v.muted);
+    if (control.clicked() and s.job == null) {
+        if (!s.thinking_enabled) {
+            s.thinking_enabled = true;
+            s.thinking_level = 1;
+        } else if (s.thinking_level < 2) {
+            s.thinking_level += 1;
+        } else s.thinking_enabled = false;
+        s.saveThinking(w.engine.io);
+        c.changed = true;
+    }
+    control.end();
+}
+
+fn contextLabel(c: *C, tokens: usize) []const u8 {
+    if (tokens >= 1000) return c.print("上下文 {d}.{d}k", .{ tokens / 1000, (tokens % 1000) / 100 });
+    return c.print("上下文 {d}", .{tokens});
+}
+
 fn compose(w: *W, c: *C) void {
     const s = &w.chat;
     const bottom = ui.div(c).column().wFull().px(12).py(10).gap(7);
@@ -400,6 +466,7 @@ fn compose(w: *W, c: *C) void {
     const input = ui.textField(c, &s.draft, .{ .width = .fill, .bare = true, .size = 14, .multiline = true, .max_lines = 4, .placeholder = "输入问题…" });
     const foot = ui.div(c).row().wFull().itemsCenter().gap(5);
     defer foot.end();
+    thinkingControl(w, c);
     const mode = ui.div(c).row().itemsCenter().h(28).gap(5).px(8).rounded(7).bg(if (s.agent_mode) v.selected else v.elevated).hover(v.hover).control().tooltip("允许模型按需查询当前项目，只读结果将发送到上方模型", .{});
     c.addA11y(mode.index, .button, "Agent", "只读查询项目", s.agent_mode, s.job == null);
     if (s.agent_mode) ui.icon(c, "checkmark", .{ .size = 11, .color = v.accent });
@@ -411,6 +478,7 @@ fn compose(w: *W, c: *C) void {
         s.draft.focus();
     }
     mode.end();
+    v.text(c, contextLabel(c, s.contextEstimate()), 11, v.faint);
     const service = ui.div(c).row().w(0).grow().h(28).itemsCenter().clip().control().tooltip(if (s.route.active) s.modelName() else s.url.text(), .{});
     if (s.route.active) {
         v.text(c, "Magpie", 12, v.mint);

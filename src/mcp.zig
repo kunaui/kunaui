@@ -129,13 +129,16 @@ pub fn run(init: std.process.Init.Minimal, args: []const []const u8) !void {
     const has_option = args.len == 4 and std.mem.eql(u8, args[1], "--mcp");
     const source = has_option and std.mem.eql(u8, args[3], "--allow-source");
     const edit = source or (has_option and std.mem.eql(u8, args[3], "--allow-edits"));
-    if ((!edit and args.len != 3) or args[2].len == 0) return error.ExpectedProjectOrChannel;
-    if (std.mem.eql(u8, args[1], "--mcp-connect")) {
+    const live = std.mem.eql(u8, args[1], "--mcp-connect");
+    if (live or args.len == 2) {
         if (!supported) return error.UnsupportedPlatform;
-        if (!validName(args[2])) return error.InvalidName;
-        if (windows) return pipe.relay(args[2]);
-        return relay(args[2]);
+        if (live and args.len != 3) return error.ExpectedProjectOrChannel;
+        const name = if (live) args[2] else "main";
+        if (!validName(name)) return error.InvalidName;
+        if (windows) return pipe.relay(name);
+        return relay(name);
     }
+    if ((!edit and args.len != 3) or args[2].len == 0 or std.mem.startsWith(u8, args[2], "--")) return error.ExpectedProjectOrChannel;
     const a = std.heap.smp_allocator;
     var threaded = std.Io.Threaded.init(a, .{ .argv0 = .init(init.args), .environ = init.environ });
     defer threaded.deinit();
@@ -380,6 +383,13 @@ pub const Server = struct {
                 return;
             };
             ch.* = .{ .arena = .init(a), .session = .{ .allow_edits = self.allow_edits, .allow_source = self.allow_source } };
+            // Default connections start on the visible project. Keep the choice stable across subsequent UI switches.
+            if (w.host) |host| {
+                const active = &host.current().workspace;
+                if (active != w and active.inventory != null and active.database_path.text().len > 0 and std.mem.eql(u8, self.name(), "main")) {
+                    ch.session.selection.id = active.inventory.?.generation;
+                }
+            }
             self.channel = ch;
             self.client = fd;
         }

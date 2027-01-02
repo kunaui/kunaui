@@ -37,7 +37,6 @@ pub const Form = struct {
             defer top.end();
             if (v.button(c, if (f.enabled) "checkmark" else "plus", "创建新段", "", false)) {
                 f.enabled = !f.enabled;
-                if (f.name.text().len == 0) f.name.set(".kdata");
                 if (f.size.text().len == 0) f.size.set("0x1000");
                 c.focusId(0);
                 changed = true;
@@ -58,7 +57,7 @@ pub const Form = struct {
         defer row.end();
         v.text(c, "段名", 12, v.muted);
         const left = ui.div(c).row().grow().w(0);
-        const name = ui.textField(c, &f.name, .{ .width = .fill, .mono = true, .select_all_on_focus = true, .placeholder = ".kdata" });
+        const name = ui.textField(c, &f.name, .{ .width = .fill, .mono = true, .select_all_on_focus = true, .placeholder = "必填" });
         left.end();
         v.text(c, "字节", 12, v.muted);
         const right = ui.div(c).row().grow().w(0);
