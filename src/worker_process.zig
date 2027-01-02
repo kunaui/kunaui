@@ -10,10 +10,15 @@ pub fn analyze(scratch: std.mem.Allocator, io: Io, req: @import("kuna.zig").Requ
     const exe = if (@import("builtin").is_test) @import("config").worker else try std.process.executablePathAlloc(io, a);
     const addr = if (req.kind.global()) "" else try std.fmt.allocPrint(a, "0x{x}", .{req.address});
     const span = if (req.size == 0) addr else try std.fmt.allocPrint(a, "{s}-0x{x}", .{ addr, req.address +| req.size });
+    var plain = library;
+    plain.automatic = null;
     const base_argv: []const []const u8 = switch (req.kind) {
         .functions => &.{ exe, "--kuna-worker", "functions", req.path, "--json" },
         .assembly => &.{ exe, "--kuna-worker", "disassemble", req.path, span, "--as", "code", "--json" },
-        .pseudocode => try source.arguments(a, exe, req.path, addr, req.extent, req.edits, library),
+        .pseudocode => source.arguments(a, exe, req.path, addr, req.extent, req.edits, library) catch |err| {
+            if (err == error.LibraryTooLarge and library.automatic != null) return analyze(scratch, io, req, plain);
+            return err;
+        },
         .references => &.{ exe, "--kuna-worker", "xrefs", req.path, "--to", addr, "--json" },
         .graph => &.{ exe, "--kuna-worker", "raw-pcode", req.path, span, "--follow", "--json" },
         .strings => &.{ exe, "--kuna-worker", "gui-strings", req.path },
@@ -21,7 +26,14 @@ pub fn analyze(scratch: std.mem.Allocator, io: Io, req: @import("kuna.zig").Requ
         .object => &.{ exe, "--kuna-worker", "gui-object", req.path },
         .calls => &.{ exe, "--kuna-worker", "gui-calls", req.path },
     };
-    return run(scratch, io, base_argv, 64 * 1024 * 1024, 1024 * 1024, 150, req.slice);
+    const result = try run(scratch, io, base_argv, 64 * 1024 * 1024, 1024 * 1024, 150, req.slice);
+    // 自动推导不能阻断原本能打开的函数，用户提交的断言仍然严格检查。
+    if (library.automatic != null and !result.term.success() and std.mem.find(u8, result.stdout, "rejected") != null) {
+        scratch.free(result.stdout);
+        scratch.free(result.stderr);
+        return analyze(scratch, io, req, plain);
+    }
+    return result;
 }
 
 fn withSlice(a: std.mem.Allocator, argv: []const []const u8, slice: ?@import("macho_slice.zig").Arch) ![]const []const u8 {

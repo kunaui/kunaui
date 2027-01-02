@@ -29,6 +29,13 @@ test "代码字体独立预览、取消、跨窗同步及重载，实际字形�
     t.frame();
     try expect(t.shortcut(.{ .ctrl = true, .alt = true, .key = 'u' }));
     t.settle(0.2);
+    const sample = "return item→id + 1;";
+    const initial = t.findText(sample) orelse return error.MissingPreview;
+    const spacing = t.findText("1.0 pt") orelse return error.MissingSpacing;
+    t.click(spacing.x + spacing.w + 20, spacing.y + spacing.h / 2);
+    t.settle(0.1);
+    const wider = t.findText(sample) orelse return error.MissingPreview;
+    try expect(t.hasText("1.5 pt") and wider.w > initial.w and w.fonts.active.source.tracking == 1);
     try click(&t, "Liberation");
     try click(&t, "+");
     try expect(t.hasText("15 pt") and t.hasText("14 pt"));
@@ -43,17 +50,22 @@ test "代码字体独立预览、取消、跨窗同步及重载，实际字形�
     t.settle(0.2);
     try click(&t, "Liberation");
     w.fonts.assembly.size = 22;
+    try expect(w.fonts.source.tracking == 1);
+    w.fonts.assembly.tracking = 0.5;
+    w.fonts.source.tracking = 3;
     w.fonts.source.name.set("Adwaita Mono");
     w.fonts.source.size = 19;
     t.settle(0.15);
     try click(&t, "应用字体");
     try expect(w.dialog == null and !w.book.dirty);
     try equal("draft", other.workspace.fonts.source.name.text());
+    try expect(other.workspace.fonts.active.source.style().tracking == 3);
     try equal("Liberation Mono", other.workspace.fonts.active.assembly.style().family.?);
     const next = try windows.open(null);
     const restored = &next.workspace.fonts.active;
     try equal("Adwaita Mono", restored.source.style().family.?);
     try expect(restored.assembly.size == 22 and restored.source.size == 19);
+    try expect(restored.assembly.style().tracking == 0.5 and restored.source.style().tracking == 3);
     t.resize(1200, 780);
     w.open(@import("config").root ++ "/tests/fixtures/got-slot-noreturn/status_x86_64.so");
     try finish(state, &t);
@@ -74,6 +86,13 @@ test "代码字体独立预览、取消、跨窗同步及重载，实际字形�
     try click(&t, "恢复默认");
     try click(&t, "应用字体");
     try expect(other.workspace.fonts.active.source.size == 14 and restored.assembly.style().family == null);
+    try expect(restored.source.tracking == 1 and restored.assembly.tracking == 0);
+    try tmp.dir.writeFile(io, .{ .sub_path = "code-fonts.json", .data =
+        \\{"assembly":{"family":"Mono","size":22},"source":{"family":"Adwaita Mono","size":15}}
+    });
+    const legacy = try windows.open(null);
+    try expect(!legacy.workspace.fonts.warning and legacy.workspace.fonts.active.source.size == 15);
+    try expect(legacy.workspace.fonts.active.source.tracking == 1 and legacy.workspace.fonts.active.assembly.tracking == 0);
     try tmp.dir.writeFile(io, .{ .sub_path = "code-fonts.json", .data =
         \\{"assembly":{"family":"Mono","size":22},"source":{"family":"bad","size":255}}
     });

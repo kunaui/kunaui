@@ -29,7 +29,7 @@ pub const Selection = struct {
 };
 
 pub fn display(w: *const W, t: source.Token) []const u8 {
-    if (t.data()) |addr| return w.book.label(addr, t.text);
+    if (t.data()) |addr| return w.book.label(addr, if (w.types.managed.data.usage(addr)) |u| u.label else t.text);
     if (t.function) |addr| return w.book.codeLabel(addr, t.text);
     return t.text;
 }
@@ -312,7 +312,7 @@ pub fn follow(w: *W) void {
         return;
     }
     if (t.is("field")) {
-        if (links.resolve(&page.index, w.source.token.?, w.types.text)) |link| {
+        if (links.displayed(w, page, w.source.token.?)) |link| {
             if (link.structure() != null) return w.openDialog(.structures);
         }
         return w.openDialog(.fields);

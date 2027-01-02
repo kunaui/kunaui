@@ -8,7 +8,9 @@ const min_size = 11;
 const max_size = 22;
 const limit = 128;
 
-const Saved = struct { family: []const u8, size: u8 };
+const max_tracking = 3;
+const source_tracking = 1;
+const Saved = struct { family: []const u8, size: u8, tracking: ?f32 = null };
 const Prefs = struct { assembly: Saved, source: Saved };
 
 // 字体名随设置保存，绘制时不借用输入框内存。
@@ -16,21 +18,24 @@ const Face = struct {
     name: [limit]u8 = @splat(0),
     len: u8 = 0,
     size: u8 = 14,
+    tracking: f32 = 0,
 
-    fn from(s: Saved) !Face {
+    fn from(s: Saved, default_tracking: f32) !Face {
         const family = std.mem.trim(u8, s.family, " ");
         if (s.size < min_size or s.size > max_size or family.len > limit or std.mem.findAny(u8, family, "\x00\r\n\t") != null) return error.InvalidFont;
-        var result: Face = .{ .len = @intCast(family.len), .size = s.size };
+        const tracking = s.tracking orelse default_tracking;
+        if (tracking < 0 or tracking > max_tracking or @floor(tracking * 2) != tracking * 2) return error.InvalidFont;
+        var result: Face = .{ .len = @intCast(family.len), .size = s.size, .tracking = tracking };
         @memcpy(result.name[0..family.len], family);
         return result;
     }
 
     fn saved(self: *const Face) Saved {
-        return .{ .family = self.name[0..self.len], .size = self.size };
+        return .{ .family = self.name[0..self.len], .size = self.size, .tracking = self.tracking };
     }
 
     pub fn style(self: *const Face) ui.TextStyle {
-        return .{ .mono = true, .family = if (self.len == 0) null else self.name[0..self.len], .size = @floatFromInt(self.size), .color = v.ink };
+        return .{ .mono = true, .family = if (self.len == 0) null else self.name[0..self.len], .size = @floatFromInt(self.size), .tracking = self.tracking, .color = v.ink };
     }
 
     pub fn height(self: *const Face) f32 {
@@ -40,7 +45,7 @@ const Face = struct {
 
 const Pair = struct {
     assembly: Face = .{},
-    source: Face = .{},
+    source: Face = .{ .tracking = source_tracking },
 
     pub fn height(self: *const Pair, kind: Kind) f32 {
         return switch (kind) {
@@ -54,24 +59,29 @@ const Pair = struct {
 const Editor = struct {
     name: ui.TextBuffer = .{},
     size: u8 = 14,
+    tracking: f32 = 0,
 
     fn set(e: *Editor, face: *const Face) void {
         e.name.set(face.saved().family);
         e.size = face.size;
+        e.tracking = face.tracking;
     }
 
     fn faceValue(e: *const Editor) !Face {
-        return Face.from(.{ .size = e.size, .family = e.name.text() });
+        return Face.from(.{ .size = e.size, .family = e.name.text(), .tracking = e.tracking }, 0);
     }
 
-    fn step(e: *Editor, c: *ui.Context, increase: bool) void {
-        const enabled = if (increase) e.size < max_size else e.size > min_size;
-        ui.key(c, if (increase) "inc" else "dec");
+    fn step(e: *Editor, c: *ui.Context, comptime spacing: bool, comptime increase: bool) void {
+        const value = if (spacing) &e.tracking else &e.size;
+        const delta = if (spacing) 0.5 else 1;
+        const enabled = if (increase) value.* < (if (spacing) max_tracking else max_size) else value.* > (if (spacing) 0 else min_size);
+        const label = (if (increase) "增大" else "减小") ++ (if (spacing) "字间距" else "字号");
+        ui.key(c, label);
         const cell = ui.div(c).size(30, 29).center().rounded(5).bg(v.elevated).hover(if (enabled) v.hover else v.elevated).control();
-        c.addA11y(cell.index, .button, if (increase) "增大字号" else "减小字号", "", false, enabled);
+        c.addA11y(cell.index, .button, label, "", false, enabled);
         defer cell.end();
         v.text(c, if (increase) "+" else "−", 17, if (enabled) v.ink else v.faint);
-        if (cell.clicked() and enabled) e.size = if (increase) e.size + 1 else e.size - 1;
+        if (cell.clicked() and enabled) value.* = if (increase) value.* + delta else value.* - delta;
     }
 
     fn card(e: *Editor, c: *ui.Context, source: bool, w: *const W, submitted: *bool) bool {
@@ -79,13 +89,21 @@ const Editor = struct {
         const box = ui.div(c).column().wFull().gap(8);
         defer box.end();
         {
+            const compact = c.size.w < 480;
             const header = ui.div(c).row().wFull().itemsCenter().gap(7);
-            defer header.end();
             ui.text(c, if (source) "伪代码正文" else "反汇编指令", .{ .size = 14, .weight = .semibold, .color = v.ink });
             v.space(c);
-            e.step(c, false);
+            e.step(c, false, false);
             v.mono(c, c.print("{d} pt", .{e.size}), 13, v.ink);
-            e.step(c, true);
+            e.step(c, false, true);
+            if (compact) header.end();
+            const row = if (compact) ui.div(c).row().wFull().itemsCenter().gap(7) else header;
+            defer row.end();
+            v.text(c, "字间距", 13, v.muted);
+            if (compact) v.space(c);
+            e.step(c, true, false);
+            v.mono(c, c.print("{d:.1} pt", .{e.tracking}), 13, v.ink);
+            e.step(c, true, true);
         }
         const input = ui.textField(c, &e.name, .{ .placeholder = "系统等宽字体 · 可输入本机字体名", .width = .fill, .size = 13, .select_all_on_focus = true });
         if (input.submitted) submitted.* = true;
@@ -114,7 +132,7 @@ const Editor = struct {
             .{ .start = 0, .end = 3, .color = v.blue }, .{ .start = 4, .end = 7, .color = v.mint }, .{ .start = 15, .end = 19, .color = v.gold },
         };
         const sample_text = @import("pseudo_glyphs.zig").shape(c.alloc(), text, &spans, family);
-        ui.richText(c, sample_text.str, sample_text.spans, .{ .size = @floatFromInt(e.size), .mono = true, .family = if (family.len == 0) null else family, .color = v.ink });
+        ui.richText(c, sample_text.str, sample_text.spans, .{ .size = @floatFromInt(e.size), .tracking = e.tracking, .mono = true, .family = if (family.len == 0) null else family, .color = v.ink });
         return true;
     }
 };
@@ -142,7 +160,7 @@ pub const Settings = struct {
         defer w.engine.gpa.free(raw);
         const doc = try std.json.parseFromSlice(Prefs, w.engine.gpa, raw, .{});
         defer doc.deinit();
-        return .{ .assembly = try Face.from(doc.value.assembly), .source = try Face.from(doc.value.source) };
+        return .{ .assembly = try Face.from(doc.value.assembly, 0), .source = try Face.from(doc.value.source, source_tracking) };
     }
 
     pub fn load(s: *Settings, w: *const W) void {
@@ -190,8 +208,9 @@ pub const Settings = struct {
         defer bar.end();
         if (v.button(c, "", "恢复默认", "", false)) {
             c.focusId(0);
-            s.assembly.set(&.{});
-            s.source.set(&.{});
+            const defaults: Pair = .{};
+            s.assembly.set(&defaults.assembly);
+            s.source.set(&defaults.source);
         }
         v.space(c);
         if (v.button(c, "", "取消", "", false)) return true;

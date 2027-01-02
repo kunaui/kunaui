@@ -59,7 +59,9 @@ pub const State = struct {
         @import("view_cache.zig").trim(w);
         w.il2cpp.sync(w);
         w.il2cpp_reports.sync(w, c);
-        if (w.il2cpp_reports.job == null) @import("il2cpp_names.zig").sync(w);
+        if (w.il2cpp_reports.job == null and w.il2cpp.structures.job == null) @import("il2cpp_names.zig").sync(w);
+        w.il2cpp.structures.sync(w, c);
+        @import("strings.zig").syncManaged(w);
         if (s.exit.phase == .idle) w.mcp.poll(w, c);
         w.chat.poll(w, c);
         w.tasks.tick(w, c);
@@ -280,8 +282,9 @@ fn overlay(w: *W, c: *C) void {
     const editor = mode == .bookmarks or mode == .signature or mode == .patches or mode == .edit_history;
     const browser = mode == .pcode or mode == .xref_graph or mode == .indirect or mode == .switches or mode == .abi_evidence or mode == .lifetime or mode == .data_flow or mode == .recover_proto or mode == .names or mode == .pointer_guess or mode == .memory or mode == .il2cpp or mode == .il2cpp_diagnostics or mode == .il2cpp_diff or mode == .vtables or mode == .objc or mode == .structures or mode == .arguments;
     const ai_panel = mode == .evidence or mode == .selection_explain;
+    const metadata_input = mode == .il2cpp and w.il2cpp.metadata == null and !w.il2cpp.symbols.visible;
     const wide = mode == .retype or browser or ai_panel or mode == .debugger or mode == .byte_search or mode == .overview or mode == .frame or editor or comparison or medium or mode == .paths or mode == .find or mode == .listing_search or mode == .fields or mode == .usages or mode == .types or mode == .signatures or help;
-    const width = @min(if (mode == .pointer_guess) @as(f32, 820) else if (browser) @as(f32, 900) else if (editor) @as(f32, 730) else if (comparison) @as(f32, 980) else if (medium or mode == .recent) @as(f32, 570) else if (editing_source) @as(f32, 620) else if (wide) @as(f32, 760) else if (mode == .rename_field) @as(f32, 550) else 500, @max(0, c.size.w - 30));
+    const width = @min(if (metadata_input) @as(f32, 580) else if (mode == .pointer_guess) @as(f32, 820) else if (browser) @as(f32, 900) else if (editor) @as(f32, 730) else if (comparison) @as(f32, 980) else if (medium or mode == .recent) @as(f32, 570) else if (editing_source) @as(f32, 620) else if (wide) @as(f32, 760) else if (mode == .rename_field) @as(f32, 550) else 500, @max(0, c.size.w - 30));
     const preferred: f32 = switch (mode) {
         .fonts, .function_filters, .toolbar, .tasks, .recent, .layouts, .groups, .review, .export_code, .recovery => 560,
         .evidence, .selection_explain => 620,
@@ -317,7 +320,7 @@ fn overlay(w: *W, c: *C) void {
         .export_output => 388,
         else => if (editing_source) 244 else 222,
     };
-    const height = @min(preferred, @max(0, c.size.h - 24));
+    const height = @min(if (metadata_input) @as(f32, if (width < 500) 310 else 266) else preferred, @max(0, c.size.h - 24));
     const dim = ui.div(c).fixed().offset(0, 0).sizeFull().layer(10).bg(v.scrim(c, 0.57)).occlude();
     defer dim.end();
     if (dim.clicked() and (w.database == null or mode == .tasks)) return w.dismiss(c);

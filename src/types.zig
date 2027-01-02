@@ -31,6 +31,7 @@ pub const Library = struct {
     enums: @import("enum_editor.zig").Editor = .{},
     preview: @import("signatures.zig").Preview = .{},
     text: []const u8 = "",
+    managed: @import("il2cpp_structs.zig").Catalog = .{},
     globals: []const source.Global = &.{},
     batch: ?Batch = null,
     message: ui.TextBuffer = .{},
@@ -38,8 +39,8 @@ pub const Library = struct {
     sequence: u64 = 0,
     committed: u64 = 0,
 
-    pub fn declarations(self: *const Library) source.Declarations {
-        return .{ .text = self.text, .globals = self.globals };
+    pub fn declarations(self: *const Library, w: *const W) source.Declarations {
+        return .{ .text = self.text, .globals = self.globals, .managed = &self.managed, .abi = @import("field_link.zig").targetAbi(w) };
     }
 
     pub fn deinit(self: *Library, a: Allocator) void {
@@ -48,6 +49,7 @@ pub const Library = struct {
         self.enums.deinit(a);
         self.preview.deinit();
         a.free(self.text);
+        self.managed.deinit(a);
         global_types.free(a, self.globals);
         self.message.deinit();
         self.* = .{};
@@ -207,7 +209,11 @@ pub const Library = struct {
 
     fn next(self: *Library, w: *W) void {
         const b = &self.batch.?;
-        const decls: source.Declarations = if (b.action == .types) .{ .text = b.action.types, .globals = b.globals } else self.declarations();
+        var decls = self.declarations(w);
+        if (b.action == .types) {
+            decls.text = b.action.types;
+            decls.globals = b.globals;
+        }
         w.engine.start(@import("bounds.zig").constrained(w, b.requests[b.done]), decls) catch |err| {
             self.message.set(@errorName(err));
             if (b.transaction) |tx| if (tx.origin != .mcp) w.error_message.set(self.message.text());

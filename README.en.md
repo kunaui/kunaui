@@ -162,12 +162,20 @@ The default shortcuts follow IDA conventions. Press `F1` to view or change bindi
 <details>
 <summary><strong>Analyze Unity IL2CPP or compare two versions</strong></summary>
 
-1. Open `GameAssembly.dll`, `libil2cpp.so`, or the corresponding Mach-O file. Press `Ctrl+Alt+6` and choose `global-metadata.dat` from **the same build**. You can also browse and search types with just the metadata.
+1. Open `GameAssembly.dll`, `libil2cpp.so`, or the corresponding Mach-O file. When Kunaui detects IL2CPP, choose `global-metadata.dat` from **the same build**. Cancel to continue native analysis and press `Ctrl+Alt+6` to reopen the prompt. You can also browse and search types with just the metadata.
 2. Search for a type or method name. Press `→` to enter the method list, `Enter` to open the disassembly, and `F5` to see the pseudocode. If several methods share an entry point, click **Shared ×N** (共享 ×N) to check their signatures.
 3. If there's no native address, press `Ctrl+Alt+Shift+6` to view diagnostics. Missing registration data, empty slots, or mismatched modules can prevent jumps to a method. `type#` indicates an unresolved type.
 4. Press `Ctrl+Alt+Shift+7` to select a second metadata file. To compare implementations, choose **Combined comparison** (联合比较), provide the matching native binary for each version, and open **Method code** (方法代码). A change of address alone doesn't tell you whether the implementation changed.
 
-Kunaui recognizes layouts from metadata versions 16–31 and 39. It can't yet map native addresses using legacy global pointer tables. Offline projects show linked methods and the fields of their declaring types. You still need the original metadata for the full type list and strings. Exported C headers use placeholder fields. Check **Fields** (字段) or the JSON export for actual offsets.
+After matching native methods, types and field offsets, Kunaui adds `Namespace_Type_o` and `_StaticFields` structures. Browse them with `Shift+F6`, assign a variable type with `Y`, or look up field offsets with `Shift+T`. Generated structures are saved separately. Handwritten types take precedence. Constants, thread statics and unverifiable layouts are skipped. C headers use the generated layouts when available and placeholder fields for metadata alone.
+
+Pseudocode automatically uses prototypes for unique method entries with complete argument information, including the instance pointer `__this` and trailing `__method`. Manual prototypes take precedence. Mapped literals appear in Strings at their native reference slots. Disassembly and pseudocode show matched literals, types, methods and fields. Unmapped literals remain available in the IL2CPP browser.
+
+When no automatic prototype is available, F5 compares field offsets and access widths against local and IL2CPP structures using the target ABI. Kuna follows pointer loads and checks array strides. It re-decompiles with inferred parameter and local pointer types only when at least two distinct fields match a single candidate. Functions with manual edits skip automatic inference.
+
+When several structures match, select a pseudocode variable and press `Ctrl+Alt+Shift+Y` or choose “推断结构体指针” from its context menu. Filter by structure name or matched field name. Click a candidate or use `↑` and `↓` to preview its fields. Click “应用指针类型” or press `Ctrl+Enter` to re-decompile. Press `Esc` to cancel or `Ctrl+Z` to undo.
+
+Kunaui recognizes layouts from metadata versions 16–31 and 39. It can't yet map native addresses using legacy global pointer tables. Offline projects retain matched prototypes, structures and data references. The full metadata browser still requires the original file.
 
 </details>
 
@@ -364,7 +372,7 @@ Check that both panes belong to the same sync group, then use `Ctrl+Alt+S` to ma
 
 **How do I change code fonts or keyboard shortcuts?**
 
-Press `Ctrl+,` to open options. Under **Fonts** (字体), set the disassembly and pseudocode fonts separately. Under **Keyboard shortcuts** (快捷键), search for a command and change its binding. If Chinese characters appear as boxes on Linux, install a font that supports Chinese.
+Press `Ctrl+,` to open options. Under **Fonts** (字体), set the font, size, and letter spacing separately for disassembly and pseudocode. Spacing ranges from 0 to 3 pt in 0.5 pt steps and defaults to 1 pt for pseudocode and 0 pt for disassembly. Press `Ctrl+Alt+U` to preview and apply font changes directly. Under **Keyboard shortcuts** (快捷键), search for a command and change its binding. If Chinese characters appear as boxes on Linux, install a font that supports Chinese.
 
 **How do I report a problem?**
 

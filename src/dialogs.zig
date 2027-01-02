@@ -225,7 +225,7 @@ pub fn next(w: *workspace.Workspace) ?@import("kuna.zig").Kind {
             const obj = p.object.?;
             if (switch (mode) {
                 .objc => obj.objc != null,
-                .il2cpp, .il2cpp_diagnostics => obj.il2cpp != null and (obj.il2cpp.?.len == 0 or obj.il2cpp_revision >= 3 or w.offline),
+                .il2cpp, .il2cpp_diagnostics => obj.il2cpp != null and (obj.il2cpp.?.len == 0 or obj.il2cpp_revision >= 4 or w.offline),
                 .vtables, .indirect => obj.vtables != null and obj.vtable_revision >= 2,
                 .find => obj.vtables != null,
                 else => true,

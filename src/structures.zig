@@ -17,6 +17,7 @@ const Entry = struct {
     decl: []const u8,
     members: []const layout.Member,
     form: ?layout.Structure,
+    managed: bool = false,
 
     // 普通结构体可进表单，typedef 和复杂声明保留原文，避免改写别名。
     fn parse(a: Allocator, start: usize, decl: []const u8) !?Entry {
@@ -84,7 +85,7 @@ pub const State = struct {
         s.* = .{};
     }
 
-    fn load(s: *State, a: Allocator, text: []const u8) !void {
+    fn load(s: *State, a: Allocator, text: []const u8, managed: []const u8) !void {
         const decls = try source.declarations(a, text);
         var entries: std.ArrayList(Entry) = .empty;
         var pos: usize = 0;
@@ -93,6 +94,16 @@ pub const State = struct {
             while (pos < text.len and std.ascii.isWhitespace(text[pos])) pos += 1;
             if (try Entry.parse(a, pos, decl)) |item| try entries.append(a, item);
             pos += decl.len;
+        }
+        const local = entries.items.len;
+        var lines = std.mem.tokenizeScalar(u8, managed, '\n');
+        outer: while (lines.next()) |line| {
+            var item = (try Entry.parse(a, 0, line)) orelse continue;
+            for (entries.items[0..local]) |hand| {
+                if (std.mem.eql(u8, hand.name, item.name) or std.mem.eql(u8, hand.alias, item.name)) continue :outer;
+            }
+            item.managed = true;
+            try entries.append(a, item);
         }
         try s.hits.ensureTotalCapacityPrecise(a, entries.items.len);
         s.entries = entries.items;
@@ -123,7 +134,7 @@ pub const State = struct {
         const abi = links.targetAbi(w) orelse return;
         if (s.abi == abi) return;
         s.abi = abi;
-        s.records = layout.index(s.storage.?.allocator(), abi, w.types.text) catch |err| switch (err) {
+        s.records = layout.indexLibrary(s.storage.?.allocator(), abi, &w.types) catch |err| switch (err) {
             error.OutOfMemory => @panic("OOM"),
             else => .empty,
         };
@@ -134,14 +145,14 @@ pub fn open(w: *W) void {
     const s = &w.structures;
     s.deinit(w.engine.gpa);
     s.storage = .init(w.engine.gpa);
-    s.load(s.storage.?.allocator(), w.types.text) catch |err| switch (err) {
+    s.load(s.storage.?.allocator(), w.types.text, w.types.managed.text) catch |err| switch (err) {
         error.OutOfMemory => @panic("OOM"),
         else => w.dialog_error = "无法读取本地类型，请检查 C 声明。",
     };
     s.filter(w.input.text());
     if (w.current.kind != .pseudocode) return;
     const page = w.page() orelse return;
-    const link = links.resolve(&page.index, w.source.token orelse return, w.types.text) orelse return;
+    const link = links.displayed(w, page, w.source.token orelse return) orelse return;
     const def = link.structure() orelse return;
     for (s.hits.items, 0..) |hit, i| {
         const item = s.entries[hit.index];
@@ -228,8 +239,8 @@ pub fn view(w: *W, c: *ui.Context) void {
     const item = s.selected();
     const action = details(s, c, item, compact, w.offline);
     body.end();
-    if (!compact) v.text(c, if (w.offline) "↑ ↓ 选择结构体    Alt+↑ ↓ 选择字段    Enter 查看引用" else "↑ ↓ 选择结构体    Enter 编辑    Alt+↑ ↓ 选择字段    Ctrl+Enter 查看引用", 12, v.muted);
-    if (action == .references or refs or (input.submitted and w.offline)) {
+    if (!compact) v.text(c, if (w.offline or item.managed) "↑ ↓ 选择结构体    Alt+↑ ↓ 选择字段    Enter 查看引用" else "↑ ↓ 选择结构体    Enter 编辑    Alt+↑ ↓ 选择字段    Ctrl+Enter 查看引用", 12, v.muted);
+    if (action == .references or refs or (input.submitted and (w.offline or item.managed))) {
         if (item.members.len != 0) fields.openMember(w, c, item.name, layout.fieldName(item.members[s.field].name));
     } else if (!w.offline and (input.submitted or action == .edit)) edit(w, c, item);
 }
@@ -285,7 +296,10 @@ fn details(s: *State, c: *ui.Context, item: Entry, compact: bool, offline: bool)
     const title = if (item.alias.len == 0) item.name else c.print("{s} / {s}", .{ item.name, item.alias });
     cell(c, title, v.mint, null);
     var action: Action = .none;
-    if (!offline and v.button(c, "", if (item.form == null) "编辑声明" else "编辑", "", true)) action = .edit;
+    if (item.managed) {
+        v.text(c, "IL2CPP", 12, v.mint);
+        if (v.tool(c, "doc.on.doc", "复制结构体声明", true)) c.clipboard.write(c.clipboard.ctx, item.decl);
+    } else if (!offline and v.button(c, "", if (item.form == null) "编辑声明" else "编辑", "", true)) action = .edit;
     head.end();
     const offsets = s.records.getPtr(item.name);
     const size = if (offsets) |o| o.total else null;

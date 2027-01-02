@@ -214,6 +214,18 @@ pub fn index(arena: Allocator, abi: Abi, text: []const u8) !Records {
     return records;
 }
 
+pub fn indexLibrary(arena: Allocator, abi: Abi, library: anytype) !Records {
+    var records: Records = .empty;
+    var types = try Types.scan(arena, abi, library.text, &records);
+    var lines = std.mem.tokenizeScalar(u8, library.managed.text, '\n');
+    while (lines.next()) |line| {
+        const record = Structure.parse(line) orelse continue;
+        if (types.tags.contains(record.name) or types.aliases.contains(record.name)) continue;
+        const size = try types.structure(arena, &records, record.name, record.body);
+        try types.tags.put(arena, record.name, size);
+    }
+    return records;
+}
 pub const Types = struct {
     abi: Abi,
     tags: std.StringHashMapUnmanaged(?Size) = .empty,

@@ -17,7 +17,6 @@ pub const Access = struct {
     label: ?[]const u8 = null,
     address: ?u64 = null,
     conflict: bool = false,
-    field: ?[]const u8 = null,
 };
 
 // 星号可能是独立标记。只取声明里紧邻变量的类型。
@@ -85,6 +84,21 @@ fn addressCast(types: *const layout.Types, kind: []const u8) bool {
 
 // 以已定位的变量为中心向外读，强转改变后续步长，不改变已累加的字节偏移。
 fn direct(types: *const layout.Types, declared_type: []const u8, before: []const u8, after: []const u8, line: usize) ?Access {
+    return parse(types, declared_type, before, after, line, null);
+}
+
+pub const Evidence = struct {
+    index: ?[]const u8 = null,
+    step: u64 = 0,
+    indirect: bool = false,
+    whole: bool = false,
+
+    fn end(e: *Evidence, before: []const u8, after: []const u8) void {
+        e.whole = std.mem.endsWith(u8, std.mem.trimEnd(u8, before, ws), "=") and eq(u8, trim(u8, after, ws), ";");
+    }
+};
+
+pub fn parse(types: *const layout.Types, declared_type: []const u8, before: []const u8, after: []const u8, line: usize, evidence: ?*Evidence) ?Access {
     var left = std.mem.trimEnd(u8, before, ws);
     var right = std.mem.trimStart(u8, after, ws);
     var kind = declared_type;
@@ -102,6 +116,7 @@ fn direct(types: *const layout.Types, declared_type: []const u8, before: []const
                 right = std.mem.trimStart(u8, right[end + 1 ..], ws);
                 continue;
             }
+            if (evidence) |e| e.end(left, right[end + 1 ..]);
             return .{ .offset = offset, .width = width, .line = line };
         }
         if (std.mem.startsWith(u8, right, "->field_0x")) {
@@ -113,6 +128,12 @@ fn direct(types: *const layout.Types, declared_type: []const u8, before: []const
             return .{ .offset = std.math.add(u64, offset, delta) catch return null, .width = null, .line = line };
         }
         if (std.mem.endsWith(u8, left, ")")) {
+            if (evidence) |e| {
+                if (std.mem.endsWith(u8, left, "))") and std.mem.find(u8, left, "(**)(") != null and std.mem.find(u8, left, "(**(") != null and std.mem.startsWith(u8, right, ")(")) {
+                    e.indirect = true;
+                    return .{ .offset = offset, .width = (types.resolve("void *", "") orelse return null).bytes, .line = line };
+                }
+            }
             const opening = std.mem.findScalarLast(u8, left, '(') orelse return null;
             const raw = trim(u8, left[opening + 1 .. left.len - 1], ws);
             if (!layout.validType(raw)) return null;
@@ -126,8 +147,23 @@ fn direct(types: *const layout.Types, declared_type: []const u8, before: []const
             if (!unary(prefix) and !std.mem.endsWith(u8, prefix, ")")) return null;
             if (std.mem.startsWith(u8, right, "+")) {
                 const end = std.mem.findScalar(u8, right, ')') orelse return null;
-                const count = number(right[1..end]) orelse return null;
-                const delta = std.math.mul(u64, count, stride(types, kind) orelse return null) catch return null;
+                const scale = stride(types, kind) orelse return null;
+                const count = number(right[1..end]) orelse blk: {
+                    const e = evidence orelse return null;
+                    if (e.index != null) return null;
+                    var terms = std.mem.splitScalar(u8, right[1..end], '+');
+                    const first = terms.first();
+                    const second = terms.next() orelse return null;
+                    if (terms.next() != null) return null;
+                    const indexed = if (number(first) != null) second else first;
+                    const mul = std.mem.findScalar(u8, indexed, '*') orelse return null;
+                    const id = trim(u8, indexed[0..mul], ws);
+                    if (!source.identifier(id)) return null;
+                    e.index = id;
+                    e.step = std.math.mul(u64, scale, number(indexed[mul + 1 ..]) orelse return null) catch return null;
+                    break :blk number(first) orelse number(second) orelse return null;
+                };
+                const delta = std.math.mul(u64, count, scale) catch return null;
                 offset = std.math.add(u64, offset, delta) catch return null;
                 right = right[end..];
             }
@@ -139,6 +175,7 @@ fn direct(types: *const layout.Types, declared_type: []const u8, before: []const
         if (!std.mem.endsWith(u8, left, "*") or !unary(left[0 .. left.len - 1])) return null;
         if (std.mem.startsWith(u8, right, "->") or std.mem.startsWith(u8, right, ".") or std.mem.startsWith(u8, right, "(")) return null;
         if (std.mem.findScalar(u8, kind, '*') == null) return null;
+        if (evidence) |e| e.end(left[0 .. left.len - 1], right);
         return .{ .offset = offset, .width = pointee(types, kind), .line = line };
     }
 }
@@ -208,28 +245,18 @@ fn add(old: *Access, item: Access) void {
     old.conflict = old.conflict or item.conflict;
 }
 
-pub fn collect(a: Allocator, w: *const W, page: *const Snapshot, id: usize, kind: []const u8, abi: layout.Abi) ![]Access {
-    const index = &page.index;
-    const types: layout.Types = if (std.mem.find(u8, w.types.text, "typedef ") != null)
-        try layout.Types.init(a, abi, w.types.text)
-    else
-        .{ .abi = abi };
-    var found: std.array_hash_map.Auto(u64, Access) = .empty;
-    for (page.lines, 0..) |line, n| {
-        const row = index.row(n);
-        var pos: usize = 0;
-        for (row) |t| {
-            const start = pos;
-            pos += t.text.len;
-            if (t.decl != null or index.localId(t) != id) continue;
-            var item = direct(&types, kind, line[0..start], line[pos..], n) orelse continue;
-            annotation(w, page, &item, t, id);
-            const entry = try found.getOrPut(a, item.offset);
-            if (entry.found_existing) add(entry.value_ptr, item) else entry.value_ptr.* = item;
-        }
+pub const Observations = struct {
+    w: *const W,
+    id: usize,
+    found: std.array_hash_map.Auto(u64, Access) = .empty,
+
+    pub fn record(self: *Observations, a: Allocator, page: *const Snapshot, token: source.Token, field: Access) !void {
+        var item = field;
+        annotation(self.w, page, &item, token, self.id);
+        const entry = try self.found.getOrPut(a, item.offset);
+        if (entry.found_existing) add(entry.value_ptr, item) else entry.value_ptr.* = item;
     }
-    return found.values();
-}
+};
 
 test "指针访问 · 先按原类型或内部强转换算步长，再按外部类型读取" {
     const lp: layout.Types = .{ .abi = .lp64 };

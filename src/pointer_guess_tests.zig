@@ -51,6 +51,9 @@ test "结构体指针 · 下标按强转步长换算，排除宽度和填充不�
     );
     defer t.deinit();
     const w = &state.workspace;
+    const code = w.page().?.code;
+    for ([_][]const u8{ "Near *a0", "a0->id", "a0->window" }) |field| try expect(std.mem.find(u8, code, field) != null);
+    try expect(w.page().?.request.edits.len == 0);
     w.recompile(&.{.{ .kind = .name, .target = "a1", .parameter = true, .value = "delta" }});
     try support.finish(&state, &t);
     const original = try a.dupe(u8, w.page().?.code);
@@ -90,12 +93,17 @@ test "结构体指针 · 相同布局只接受精确匹配原始操作数的字�
     const stale = "dword ptr [RDX + 0x1000],ESI";
     try w.offset_view.restore(a, &.{.{ .address = 0x102c, .start = std.mem.find(u8, stale, "0x1000").?, .operands = stale, .label = "Cell.flag" }});
     try show(&state, &t);
-    try expect(t.hasText("Cell、Page") and !t.hasText("应用指针类型"));
+    try expect(t.hasText("Cell") and t.hasText("Page") and !t.hasText("应用指针类型"));
     _ = t.shortcut(.{ .key = ui.Shortcut.enter, .ctrl = true });
     t.settle(0.1);
     try expect(w.dialog == .pointer_guess and w.page().?.request.edits.len == 0);
+    try support.clickTop(&t, "Cell");
+    try expect(t.hasText("Cell.flag") and t.hasText("Cell.count") and t.hasText("应用指针类型"));
+    try support.clickTop(&t, "Page");
+    try expect(t.hasText("Page.value") and !t.hasText("Cell.flag"));
     t.key(.escape);
     t.settle(0.1);
+    try expect(w.page().?.request.edits.len == 0);
     const text = "dword ptr [RDI + 0x1000],ESI";
     try w.offset_view.restore(a, &.{.{ .address = 0x102c, .start = std.mem.find(u8, text, "0x1000").?, .operands = text, .label = "Page.value" }});
     w.offline = true;
@@ -112,6 +120,79 @@ test "结构体指针 · 相同布局只接受精确匹配原始操作数的字�
     try support.finish(&state, &t);
     try expect(w.dialog == null and w.page().?.request.edits.len == 1);
     try equal("Page *", w.page().?.request.edits[0].value);
+}
+
+test "结构体指针 · 混合候选可按字段筛选、切换、应用并撤销重做" {
+    var state = State.init(a, std.testing.io);
+    defer state.deinit();
+    var t: ui.Tester = undefined;
+    try start(&state, &t, file, 0x1000,
+        \\struct Local { char pad[4088]; int id; int window; };
+        \\struct Other { char pad[4088]; int x; int y; };
+    );
+    defer t.deinit();
+    const w = &state.workspace;
+    const text =
+        \\struct Game_Player_o { char _pad0[4088]; int score; int level; };
+        \\struct Local { char _pad0[4088]; int shadow; int hidden; };
+        \\struct Narrow { char _pad0[4088]; short flag; int delta; };
+    ;
+    const payload = try std.json.Stringify.valueAlloc(a, .{ .text = text, .abi = "lp64", .data = @import("il2cpp_bindings.zig").Data{} }, .{});
+    defer a.free(payload);
+    w.types.managed = try @import("il2cpp_structs.zig").Catalog.restore(a, payload);
+    w.load();
+    try support.finish(&state, &t);
+    try select(&t, w.page().?.lines[0], "a0");
+    try show(&state, &t);
+    try expect(t.hasText("3/3") and t.hasText("Game_Player_o") and !t.hasText("Narrow"));
+    try support.clickTop(&t, "Local");
+    try expect(t.hasText("Local.id") and !t.hasText("Local.shadow"));
+    try t.runScript("click:筛选结构体名或匹配字段;type:SCORE");
+    t.settle(0.1);
+    try expect(t.hasText("1/3") and !t.hasText("应用指针类型"));
+    t.key(.down);
+    t.settle(0.1);
+    try expect(t.hasText("Game_Player_o.score") and t.hasText("Game_Player_o.level"));
+    try expect(t.shortcut(.{ .key = ui.Shortcut.enter, .ctrl = true }));
+    try support.finish(&state, &t);
+    try expect(w.dialog == null and w.page().?.request.edits.len == 1);
+    try equal("Game_Player_o *", w.page().?.request.edits[0].value);
+    try expect(std.mem.find(u8, w.page().?.code, "a0->score") != null);
+    try expect(t.shortcut(.{ .key = 'z', .ctrl = true }));
+    try support.finish(&state, &t);
+    try expect(w.page().?.request.edits.len == 0 and std.mem.find(u8, w.page().?.code, "a0->score") == null);
+    @import("edit_history.zig").run(w, true);
+    try support.finish(&state, &t);
+    try expect(std.mem.find(u8, w.page().?.code, "a0->level") != null);
+}
+
+test "结构体指针 · 纯 IL2CPP 长列表可按名称筛选，离线预览不提交" {
+    var state = State.init(a, std.testing.io);
+    defer state.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(a, state.content(), .{ .width = 1200, .height = 780, .scale = 1 });
+    defer t.deinit();
+    const w = &state.workspace;
+    w.open(file);
+    try support.finish(&state, &t);
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(a);
+    for (0..150) |i| try text.print(a, "struct Game_{d}_o {{ char _pad0[4088]; int id; int total; }};\n", .{i});
+    const payload = try std.json.Stringify.valueAlloc(a, .{ .text = text.items, .abi = "lp64", .data = @import("il2cpp_bindings.zig").Data{} }, .{});
+    defer a.free(payload);
+    w.types.managed = try @import("il2cpp_structs.zig").Catalog.restore(a, payload);
+    w.openAt(0x1000, .pseudocode);
+    try support.finish(&state, &t);
+    try select(&t, w.page().?.lines[0], "a0");
+    w.offline = true;
+    try show(&state, &t);
+    try t.runScript("click:筛选结构体名或匹配字段;type:game_149;click:Game_149_o");
+    t.settle(0.1);
+    try expect(t.hasText("1/150") and t.hasText("Game_149_o.total"));
+    try expect(t.containsText("离线只读") and !t.hasText("应用指针类型"));
+    _ = t.shortcut(.{ .key = ui.Shortcut.enter, .ctrl = true });
+    t.settle(0.1);
+    try expect(w.dialog == .pointer_guess and w.page().?.request.edits.len == 0);
 }
 
 test "结构体指针 · 标量局部变量缺少内存访问时不生成断言" {

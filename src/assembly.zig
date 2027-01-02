@@ -289,7 +289,7 @@ pub const Target = struct {
 
     pub fn symbol(t: Target, w: *const W) ?[]const u8 {
         if (w.map.imports.get(t.addr)) |import| return import;
-        if (t.data) return w.book.label(t.addr, @import("globals.zig").original(w, t.addr) orelse return null);
+        if (t.data) return w.book.label(t.addr, if (w.types.managed.data.usage(t.addr)) |u| u.label else @import("globals.zig").original(w, t.addr) orelse return null);
         if (w.book.managed.name(t.addr)) |name| return w.book.label(t.addr, name);
         const f = w.map.function(w, t.addr) orelse return null;
         if (f.address == t.addr) return w.book.name(f);
@@ -415,7 +415,7 @@ pub fn link(w: *W, c: *ui.Context, t: Target, index: usize, secondary: bool) enu
     defer target.end();
     const color = if (target.interaction().hovered) v.ink else if (t.data) v.mint else v.blue;
     ui.icon(c, "arrow.right", .{ .size = 12, .color = color });
-    const box = ui.div(c).row().maxW(if (w.book.managed.name(t.addr) != null) 380 else 140).clip();
+    const box = ui.div(c).row().maxW(if (w.book.managed.name(t.addr) != null or w.types.managed.data.usage(t.addr) != null) 380 else 140).clip();
     ui.text(c, label, .{ .size = 12, .color = color, .mono = true, .truncate = .ellipsis });
     box.end();
     if (secondary) {

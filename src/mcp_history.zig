@@ -29,6 +29,8 @@ pub fn sameEdits(left: []const Edit, right: []const Edit) bool {
     if (left.len != right.len) return false;
     for (left, right) |x, y| {
         if (x.kind != y.kind or x.line != y.line or x.site != y.site or x.parameter != y.parameter or !eql(u8, x.target, y.target) or !eql(u8, x.value, y.value)) return false;
+        if (x.related.len != y.related.len) return false;
+        for (x.related, y.related) |a, b| if (!eql(u8, a, b)) return false;
     }
     return true;
 }

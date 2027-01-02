@@ -74,7 +74,7 @@ const Cache = struct {
         cache.revision = w.types.committed;
         cache.abi = abi;
         cache.offset = null;
-        cache.records = if (abi) |target| layout.index(cache.arena.allocator(), target, w.types.text) catch |err| switch (err) {
+        cache.records = if (abi) |target| layout.indexLibrary(cache.arena.allocator(), target, &w.types) catch |err| switch (err) {
             error.OutOfMemory => @panic("OOM"),
             else => .empty,
         } else .empty;
@@ -278,7 +278,7 @@ fn list(w: *W, c: *ui.Context, cache: *Cache) void {
     if (cache.hits.items.len == 0) {
         const empty = ui.div(c).column().sizeFull().center().gap(6);
         defer empty.end();
-        const message: []const u8 = if (w.loading == .object) "正在读取目标 ABI…" else if (cache.abi == null) "目标 ABI 未知，无法确定字段偏移" else if (w.types.text.len == 0) "请先在本地类型中声明结构体" else if (cache.choices.items.len == 0) "没有字段从此偏移开始" else "没有匹配的字段";
+        const message: []const u8 = if (w.loading == .object) "正在读取目标 ABI…" else if (cache.abi == null) "目标 ABI 未知，无法确定字段偏移" else if (w.types.text.len == 0 and w.types.managed.text.len == 0) "请先在本地类型中声明结构体" else if (cache.choices.items.len == 0) "没有字段从此偏移开始" else "没有匹配的字段";
         v.text(c, message, 13, v.muted);
         return;
     }

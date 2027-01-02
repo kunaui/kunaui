@@ -272,8 +272,12 @@ pub const Edit = struct {
     target: []const u8 = "",
     value: []const u8,
     parameter: bool = false,
+    // 指针链上还需要送给反编译器的结构体声明。
+    related: []const []const u8 = &.{},
 
     pub fn valid(e: Edit) bool {
+        if (e.related.len > 7 or (e.related.len != 0 and e.kind != .type)) return false;
+        for (e.related) |tag| if (!identifier(tag)) return false;
         if (e.value.len == 0 or e.value.len > 1024) return false;
         for (e.value) |ch| if (ch < 32 or ch == 127 or ch == '@' or ch == ';' or ch == '{' or ch == '}') return false;
         if (e.kind == .split or e.kind == .merge or e.kind == .local_name) {
@@ -291,6 +295,11 @@ pub const Edit = struct {
         for (result) |*e| {
             e.target = try a.dupe(u8, e.target);
             e.value = try a.dupe(u8, e.value);
+            if (e.related.len != 0) {
+                const tags = try a.alloc([]const u8, e.related.len);
+                for (tags, e.related) |*tag, name| tag.* = try a.dupe(u8, name);
+                e.related = tags;
+            }
         }
         return result;
     }
@@ -440,7 +449,36 @@ pub fn declarations(a: Allocator, text: []const u8) ![]const []const u8 {
 }
 
 pub const Global = struct { address: u64, name: []const u8, kind: []const u8 };
-pub const Declarations = struct { text: []const u8 = "", globals: []const Global = &.{} };
+pub const Declarations = struct {
+    text: []const u8 = "",
+    globals: []const Global = &.{},
+    managed: ?*const @import("il2cpp_structs.zig").Catalog = null,
+    automatic: ?[]const u8 = null,
+    abi: ?@import("type_layout.zig").Abi = null,
+
+    pub fn prepared(lib: Declarations, address: u64, edits: []const Edit, stamp: *?u64) Declarations {
+        stamp.* = null;
+        const hash = if (lib.managed) |catalog| catalog.layout_hash else 0;
+        const signature = if (lib.managed) |catalog| catalog.data.prototype(address) else null;
+        const proto = signature orelse {
+            if (edits.len != 0) return lib;
+            const models = if (lib.managed) |catalog| catalog.models.abi else null;
+            const abi = lib.abi orelse models orelse return lib;
+            if (models != null or std.mem.find(u8, lib.text, "struct ") != null) {
+                stamp.* = std.hash.Wyhash.hash(hash ^ (0x53545200 + @as(u64, @backingInt(abi))), lib.text);
+            }
+            return lib;
+        };
+        for (edits) |edit| {
+            if (edit.kind == .prototype) return lib;
+            if (edit.parameter and !std.mem.startsWith(u8, edit.target, "__") and !std.mem.startsWith(u8, edit.target, "arg")) return lib;
+        }
+        var next = lib;
+        next.automatic = proto;
+        stamp.* = std.hash.Wyhash.hash(hash, proto);
+        return next;
+    }
+};
 
 // 新签名取代之前的参数修改，撤销时仍可重放原记录。
 pub fn arguments(a: Allocator, exe: []const u8, path: []const u8, addr: []const u8, extent: ?u64, edits: []const Edit, library: Declarations) ![]const []const u8 {
@@ -450,7 +488,11 @@ pub fn arguments(a: Allocator, exe: []const u8, path: []const u8, addr: []const 
         const end = try std.math.add(u64, try std.fmt.parseInt(u64, addr, 0), size);
         try args.appendSlice(a, &.{ "--define-function", try std.fmt.allocPrint(a, "{s}-0x{x}", .{ addr, end }) });
     }
-    for (try declarations(a, library.text)) |decl| {
+    const local = try declarations(a, library.text);
+    if (library.managed) |catalog| if (catalog.text.len != 0) {
+        try @import("il2cpp_structs.zig").arguments(a, &args, catalog, local, library, edits);
+    };
+    for (local) |decl| {
         try args.appendSlice(a, &.{ "--assert", try std.fmt.allocPrint(a, "typedef {s}", .{decl}) });
     }
     for (library.globals) |g| {
@@ -460,7 +502,8 @@ pub fn arguments(a: Allocator, exe: []const u8, path: []const u8, addr: []const 
     for (edits, 0..) |e, i| {
         if (e.kind == .prototype) prototype = i;
     }
-    if (prototype) |i| try args.appendSlice(a, &.{ "--assert", try std.fmt.allocPrint(a, "prototype {s} {s}", .{ addr, edits[i].value }) });
+    const signature = if (prototype) |i| edits[i].value else library.automatic;
+    if (signature) |value| try args.appendSlice(a, &.{ "--assert", try std.fmt.allocPrint(a, "prototype {s} {s}", .{ addr, value }) });
     for (edits, 0..) |e, i| {
         if ((e.kind != .name and e.kind != .type) or (e.parameter and i < (prototype orelse 0))) continue;
         try args.appendSlice(a, &.{ "--assert", try std.fmt.allocPrint(a, "{s} {s} {s}", .{ @tagName(e.kind), e.target, e.value }) });

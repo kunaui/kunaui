@@ -133,7 +133,7 @@ pub const State = struct {
                 .size = s.size,
                 .extent = if (kind == .pseudocode and (entry.manual or s.size != entry.original_size)) s.size else null,
                 .edits = if (old) |page| page.request.edits else &.{},
-            }, w.types.declarations()) catch |err| return s.fail(@errorName(err));
+            }, w.types.declarations(w)) catch |err| return s.fail(@errorName(err));
             w.loading = kind;
             return;
         }

@@ -272,7 +272,7 @@ pub const Workspace = struct {
         if (resolved.kind == .references and resolved.address == w.xrefs.target) w.xrefs.stop();
         w.auto.running = false;
         w.error_message.clear();
-        w.engine.start(@import("bounds.zig").constrained(w, resolved), w.types.declarations()) catch |err| {
+        w.engine.start(@import("bounds.zig").constrained(w, resolved), w.types.declarations(w)) catch |err| {
             w.output.add(w, true, "无法开始分析 · {s}", .{@errorName(err)});
             w.loading = null;
             w.error_message.set(@errorName(err));

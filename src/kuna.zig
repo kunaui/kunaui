@@ -199,6 +199,7 @@ pub const Snapshot = struct {
     arrows: @import("jump_arrows.zig").Arrows = .{},
     code: []const u8 = "",
     restored_edits: usize = 0,
+    managed_stamp: ?u64 = null,
     generation: usize = 0,
     lines: []const []const u8 = &.{},
     mappings: []const Mapping = &.{},
@@ -211,6 +212,7 @@ pub const Snapshot = struct {
     references: []const Reference = &.{},
     blocks: []const Block = &.{},
     strings: []const StringEntry = &.{},
+    native_strings: ?[]const StringEntry = null,
     string_views: [3]?*Snapshot = @splat(null),
     object: ?Object = null,
     virtual_methods: std.AutoHashMapUnmanaged(u64, VPosition) = .empty,
@@ -355,16 +357,11 @@ pub const Snapshot = struct {
         return switch (self.request.kind) {
             .functions => json(a, .{ .functions = self.functions, .cleared = self.functions.len == 0 }, .{ .emit_null_optional_fields = false }),
             .assembly => json(a, .{ .instructions = self.instructions, .truncated = self.truncated }, .{ .emit_null_optional_fields = false }),
-            .pseudocode => json(a, .{ .functions = .{.{
-                .code = self.code,
-                .line_mappings = self.mappings,
-                .tokens = self.index.tokens,
-                .stack = self.stack,
-            }}, .edits = self.request.edits, .legacy_edits = self.restored_edits }, .{ .emit_null_optional_fields = false }),
+            .pseudocode => json(a, .{ .functions = .{.{ .code = self.code, .line_mappings = self.mappings, .tokens = self.index.tokens, .stack = self.stack }}, .edits = self.request.edits, .legacy_edits = self.restored_edits, .managed_stamp = self.managed_stamp }, .{ .emit_null_optional_fields = false }),
             .hex => json(a, .{ .hex = self.hex, .start = self.start, .truncated = self.truncated }, .{}),
             .references => json(a, .{ .xrefs = self.references }, .{}),
             .graph => json(a, .{ .blocks = self.blocks, .complete = !self.truncated }, .{}),
-            .strings => json(a, .{ .strings = self.strings }, .{ .emit_null_optional_fields = false }),
+            .strings => json(a, .{ .strings = self.native_strings orelse self.strings }, .{ .emit_null_optional_fields = false }),
             .object => json(a, self.object.?, .{}),
             .calls => json(a, .{ .calls = self.calls, .switches = self.switches }, .{}),
         };
@@ -423,7 +420,8 @@ pub const Snapshot = struct {
                     stack_objects: ?[]source.StackSlot = null,
                     stack: ?[]source.StackSlot = null,
                 };
-                const doc = try self.parse(struct { functions: []Record, edits: ?[]const source.Edit = null, legacy_edits: ?usize = null }, bytes);
+                const doc = try self.parse(struct { functions: []Record, edits: ?[]const source.Edit = null, legacy_edits: ?usize = null, managed_stamp: ?u64 = null }, bytes);
+                if (doc.managed_stamp) |stamp| self.managed_stamp = stamp;
                 if (doc.edits) |edits| {
                     try source.validate(edits);
                     self.request.edits = edits;
@@ -519,7 +517,8 @@ pub const Snapshot = struct {
         }
         const req = self.request;
         const scratch = self.arena.child_allocator;
-        const result = try @import("worker_process.zig").analyze(scratch, io, req, library);
+        const decls = if (req.kind == .pseudocode) library.prepared(req.address, req.edits, &self.managed_stamp) else library;
+        const result = try @import("worker_process.zig").analyze(scratch, io, req, decls);
         defer scratch.free(result.stdout);
         defer scratch.free(result.stderr);
         if (!result.term.success()) {
@@ -543,6 +542,7 @@ pub const Snapshot = struct {
         }
         if (req.kind == .functions and !std.meta.eql(req.stamp.?, try Stamp.read(io, req.path))) return error.SourceChanged;
         try self.decode(result.stdout);
+        if (self.managed_stamp != null and decls.automatic == null and self.problem == null) try @import("structure_inference.zig").refine(self, io, decls);
     }
 };
 

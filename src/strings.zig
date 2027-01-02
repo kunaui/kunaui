@@ -46,6 +46,60 @@ pub fn indexed(w: *const W, addr: u64, slot: enum { foreground, dock, peer }) ?*
     return result;
 }
 
+// 合并视图按原生地址排序。数据库只写入原始字符串页，托管文本随类型库保存。
+pub fn syncManaged(w: *W) void {
+    const lib = &w.types.managed;
+    if (w.inventory == null or w.database != null) return;
+    const page = w.cached(.strings) orelse return;
+    if (lib.strings_generation == page.generation) return;
+    lib.strings_generation = page.generation;
+    var count: usize = 0;
+    for (lib.data.usages) |usage| if (usage.literal != null) {
+        count += 1;
+    };
+    if (count == 0 and page.native_strings == null) return;
+    const native = page.native_strings orelse page.strings;
+    page.native_strings = native;
+    const a = w.engine.gpa;
+    a.free(lib.merged);
+    lib.merged = a.alloc(kuna.StringEntry, native.len + count) catch @panic("OOM");
+    var i: usize = 0;
+    var n: usize = 0;
+    for (lib.data.usages) |usage| {
+        if (usage.literal == null) continue;
+        while (i < native.len and native[i].address < usage.address) : (i += 1) {
+            lib.merged[n] = native[i];
+            n += 1;
+        }
+        lib.merged[n] = .{ .address = usage.address, .encoding = "IL2CPP", .section = "global-metadata.dat", .text = usage.text };
+        n += 1;
+    }
+    @memcpy(lib.merged[n..], native[i..]);
+    page.strings = lib.merged;
+    const cursor = w.string_cursor;
+    filter(w);
+    w.string_cursor = @min(cursor, w.results.items.len -| 1);
+    w.find.pages = null;
+    w.find.hits.clearRetainingCapacity();
+}
+
+pub fn literalLinks(w: *W, c: *ui.Context, index: usize) void {
+    if (!w.il2cpp.typed or w.il2cpp.structures.job != null or w.il2cpp.structures.message.len != 0) return;
+    const lib = &w.types.managed;
+    const address = lib.literals.get(@intCast(index)) orelse return;
+    const row = ui.div(c).row().wFull().gap(8).itemsCenter();
+    defer row.end();
+    v.text(c, "原生槽", 12, v.muted);
+    if (v.button(c, "", c.print("0x{x}", .{address}), "", false)) {
+        if (w.offline and !w.pages.contains(.{ .kind = .hex, .address = address })) {
+            w.il2cpp.links.message = "离线 · 目标未缓存";
+            return;
+        }
+        w.dismiss(c);
+        @import("globals.zig").bytes(w, address);
+    } else if (v.button(c, "", "引用", "", false)) w.il2cpp.links.visit(w, c, .references, address);
+}
+
 pub fn filter(w: *W) void {
     w.results.clearRetainingCapacity();
     w.string_cursor = 0;

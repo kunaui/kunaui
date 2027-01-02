@@ -4,7 +4,7 @@ const W = @import("workspace.zig").Workspace;
 const Snapshot = @import("kuna.zig").Snapshot;
 const source = @import("source.zig");
 const layout = @import("type_layout.zig");
-const Record = @import("struct_editor.zig").Record;
+const inference = @import("structure_inference.zig");
 const access = @import("pointer_access.zig");
 const v = @import("style.zig");
 const Allocator = std.mem.Allocator;
@@ -17,12 +17,15 @@ pub const State = struct {
     token: usize = 0,
     abi: ?layout.Abi = null,
     current: []const u8 = "",
-    rows: []access.Access = &.{},
-    candidates: []const u8 = "",
-    edit: ?source.Edit = null,
+    review: inference.Review = .{},
+    query: ui.TextBuffer = .{},
+    hits: std.ArrayList(usize) = .empty,
+    selected: ?usize = null,
+    reveal: bool = false,
     problem: ?[]const u8 = null,
 
     pub fn deinit(s: *State, _: Allocator) void {
+        s.query.deinit();
         if (s.arena) |arena| arena.deinit();
         s.* = .{};
     }
@@ -44,81 +47,101 @@ pub const State = struct {
         s.current = access.declared(page, local) orelse return "无法读取完整的变量类型，数组或复杂声明请用 Y 手动修改。";
         s.abi = @import("field_link.zig").targetAbi(w);
         const abi = s.abi orelse return "目标 ABI 未知，无法核对字段偏移和宽度。";
-        if (w.types.text.len == 0) return "请先在本地类型中声明并应用结构体。";
-        if (existingPointer(w.types.text, s.current)) return "当前变量已有本地结构体指针类型。如需修改，请使用 Y。";
-        s.rows = try access.collect(a, w, page, id, s.current, abi);
-        if (s.rows.len == 0) return "没有可核对的直接内存访问。变量下标、间接寻址和单独的指针运算不参与推断。";
-        for (s.rows) |item| {
-            if (item.conflict) return "同一偏移的访问宽度或操作数标注冲突，无法确定结构体。";
-            if (item.width == null and item.label == null) return "存在宽度未知的访问。请在反汇编中为对应偏移标注结构体字段。";
+        var observed: access.Observations = .{ .w = w, .id = id };
+        if (try s.review.find(a, page, &observed, abi)) |problem| return problem;
+        if (s.review.choices.len > 1) {
+            try s.hits.ensureTotalCapacity(a, s.review.choices.len);
+            s.filter();
+            s.query.focus();
         }
-        if (s.rows.len == 1 and s.rows[0].offset == 0 and s.rows[0].label == null) return "只有偏移 0 的访问，无法区分普通指针和结构体指针。";
-        const records = try layout.index(a, abi, w.types.text);
-        var matches: std.ArrayList([]const u8) = .empty;
-        var iterator = records.iterator();
-        while (iterator.next()) |entry| {
-            if (!compatible(entry.key_ptr.*, entry.value_ptr, s.rows)) continue;
-            try matches.append(a, entry.key_ptr.*);
-        }
-        if (matches.items.len == 0) {
-            if (records.count() == 0) return "没有可计算布局的本地结构体。请检查结构体和成员声明。";
-            return "没有结构体同时符合所有字段起点、访问宽度和有效标注。";
-        }
-        if (matches.items.len > 1) {
-            std.mem.sort([]const u8, matches.items, {}, less);
-            s.candidates = try std.mem.join(a, "、", matches.items);
-            return "多个结构体符合这些访问。请在反汇编中标注具体字段后重试，或用 Y 手动指定。";
-        }
-        const name = matches.items[0];
-        const record = records.getPtr(name).?;
-        for (s.rows) |*row| {
-            const field = record.at(row.offset).field;
-            row.field = try std.fmt.allocPrint(a, "{s}.{s}", .{ name, field.name });
-        }
-        const edit: source.Edit = .{
-            .kind = .type,
-            .target = decl.text,
-            .parameter = decl.is("parameter"),
-            .value = try std.mem.concat(a, u8, &.{ name, " *" }),
-        };
-        if (!edit.valid()) return "变量名或结构体名称不适用于类型断言。";
-        s.edit = edit;
         return null;
     }
+
+    fn filter(s: *State) void {
+        s.hits.clearRetainingCapacity();
+        s.selected = null;
+        s.reveal = true;
+        const q = std.mem.trim(u8, s.query.text(), " \t");
+        choices: for (s.review.choices, 0..) |item, index| {
+            if (q.len != 0 and std.ascii.findIgnoreCase(item.model.name, q) == null) {
+                for (s.review.rows) |row| {
+                    if (std.ascii.findIgnoreCase(item.model.at(row.offset).?.name, q) != null) break;
+                } else continue :choices;
+            }
+            s.hits.appendAssumeCapacity(index);
+        }
+    }
+
+    fn picker(s: *State, c: *ui.Context) void {
+        const up = c.shortcut(.{ .key = ui.Shortcut.up }) or c.input.key == .up;
+        const down = c.shortcut(.{ .key = ui.Shortcut.down }) or c.input.key == .down;
+        if ((up or down) and s.hits.items.len > 0) {
+            c.input.key = null;
+            const last = s.hits.items.len - 1;
+            s.selected = if (s.selected) |i| (if (up) i -| 1 else @min(i + 1, last)) else if (up) last else 0;
+            s.reveal = true;
+            c.changed = true;
+        }
+        const bar = ui.div(c).row().wFull().itemsCenter().gap(8);
+        const input = ui.div(c).row().w(0).grow();
+        const field = ui.textField(c, &s.query, .{ .width = .fill, .size = 13, .placeholder = "筛选结构体名或匹配字段" });
+        input.end();
+        const clear = s.query.text().len > 0 and v.tool(c, "xmark", "清除筛选", true);
+        if (clear) {
+            s.query.clear();
+            s.query.focus();
+        }
+        if (clear or field.changed) s.filter();
+        v.mono(c, c.print("{d}/{d}", .{ s.hits.items.len, s.review.choices.len }), 13, v.muted);
+        bar.end();
+
+        const step = 32;
+        const count = @min(s.review.choices.len, if (c.size.h < 540) @as(usize, 2) else 4);
+        const height: f32 = @floatFromInt(count * step);
+        const body = ui.div(c).column().wFull().h(height).rounded(7).bg(v.bg).clip();
+        defer body.end();
+        if (s.hits.items.len == 0) {
+            v.text(c, "没有匹配的候选结构体", 14, v.muted);
+            return;
+        }
+        var scroll: ?f32 = null;
+        if (s.reveal) {
+            const top = ui.scrollOffset(c, c.peekId(null), .y);
+            const y: f32 = @floatFromInt((s.selected orelse 0) * step);
+            if (s.selected == null or y < top) scroll = y else if (y + step > top + height) scroll = y + step - height;
+            s.reveal = false;
+        }
+        var items = ui.list(c, .{ .count = s.hits.items.len, .row_height = step, .scroll_to = scroll });
+        defer items.end();
+        while (items.next()) |i| {
+            const index = s.hits.items[i];
+            const item = s.review.choices[index];
+            const active = i == s.selected;
+            const origin: []const u8 = if (item.managed) "IL2CPP" else "本地";
+            const name = item.model.name;
+            ui.keyInt(c, index);
+            const row = ui.div(c).row().wFull().h(step).px(10).gap(8).itemsCenter().bg(if (active) v.selected else v.bg).hover(v.hover).control().tooltip(name, .{});
+            defer row.end();
+            c.addA11y(row.index, .button, name, origin, active, true);
+            const cell = ui.div(c).row().w(0).grow().clip();
+            ui.text(c, name, .{ .size = 14, .mono = true, .color = if (active) v.accent else v.ink, .truncate = .ellipsis });
+            cell.end();
+            if (c.size.w >= 680) {
+                const rows = s.review.rows;
+                const first = item.model.at(rows[0].offset).?.name;
+                const fields = if (rows.len == 1) first else c.print("{s}, {s}{s}", .{ first, item.model.at(rows[1].offset).?.name, if (rows.len > 2) ", …" else "" });
+                const preview_cell = ui.div(c).row().w(0).grow().clip();
+                ui.text(c, fields, .{ .size = 13, .mono = true, .color = v.muted, .truncate = .ellipsis });
+                preview_cell.end();
+            }
+            v.text(c, origin, 12, if (item.managed) v.blue else v.mint);
+            if (row.clicked()) {
+                s.selected = i;
+                c.changed = true;
+            }
+        }
+    }
 };
-
-fn less(_: void, lhs: []const u8, rhs: []const u8) bool {
-    return std.mem.lessThan(u8, lhs, rhs);
-}
-
-fn existingPointer(text: []const u8, kind: []const u8) bool {
-    if (std.mem.findScalar(u8, kind, '*') == null) return false;
-    var words = std.mem.tokenizeAny(u8, kind, " *");
-    while (words.next()) |word| {
-        if (eq(u8, word, "const") or eq(u8, word, "volatile") or eq(u8, word, "struct")) continue;
-        return Record.find(text, word) != null;
-    }
-    return false;
-}
-
-fn compatible(name: []const u8, record: *const layout.Offsets, rows: []const access.Access) bool {
-    if (record.total == null or record.slots.count() < rows.len) return false;
-    for (rows) |item| {
-        const field = switch (record.at(item.offset)) {
-            .field => |field| field,
-            else => return false,
-        };
-        if (field.start != item.offset) return false;
-        if (item.width) |bytes| {
-            if (record.slots.get(field.name).?.size.bytes != bytes) return false;
-        }
-        if (item.label) |label| {
-            const dot = std.mem.findScalar(u8, label, '.') orelse return false;
-            if (!eq(u8, name, label[0..dot]) or !eq(u8, field.name, label[dot + 1 ..])) return false;
-        }
-    }
-    return true;
-}
 
 pub fn available(w: *const W) bool {
     if (w.current.kind != .pseudocode or w.show_list or !w.canAnnotate()) return false;
@@ -150,7 +173,7 @@ fn apply(w: *W, c: *ui.Context, page: *const Snapshot, edit: source.Edit) void {
     w.dismiss(c);
 }
 
-fn list(c: *ui.Context, page: *const Snapshot, rows: []const access.Access) void {
+fn list(c: *ui.Context, page: *const Snapshot, rows: []const access.Access, choice: ?inference.Candidate) void {
     const box = ui.div(c).column().wFull().h(0).grow().clip().rounded(7).bg(v.bg);
     defer box.end();
     const step = 60;
@@ -159,7 +182,7 @@ fn list(c: *ui.Context, page: *const Snapshot, rows: []const access.Access) void
     while (items.next()) |i| {
         const item = rows[i];
         const line = std.mem.trim(u8, page.lines[item.line], " \t");
-        const label = item.label orelse item.field orelse "";
+        const label = item.label orelse if (choice) |it| c.print("{s}.{s}", .{ it.model.name, it.model.at(item.offset).?.name }) else "";
         const width = if (item.width) |n| c.print("{d} B", .{n}) else "宽度未知";
         const location = if (item.address) |addr| c.print("操作数 0x{x}", .{addr}) else c.print("第 {d} 行", .{item.line + 1});
         const tip = c.print("{s} · {s} · {d} 处\n{s}", .{ label, location, item.uses, line });
@@ -203,21 +226,30 @@ pub fn view(w: *W, c: *ui.Context) void {
     name.end();
     if (s.abi) |abi| v.text(c, c.print("{s} 估算", .{abi.label()}), 12, v.muted);
     heading.end();
+    var choice: ?inference.Candidate = null;
+    var proposal: ?source.Edit = null;
+    const confirm = c.shortcut(.{ .key = ui.Shortcut.enter, .ctrl = true }) and !c.input.repeat;
     if (s.problem) |msg| {
         ui.text(c, msg, .{ .size = 14, .color = v.gold, .wrap = true });
-        if (s.candidates.len != 0) {
-            const box = ui.div(c).column().wFull().maxH(70).scrollY();
-            ui.text(c, s.candidates, .{ .mono = true, .size = 13, .color = v.ink, .wrap = true });
-            box.end();
+    } else {
+        const choices = s.review.choices;
+        if (choices.len > 1) s.picker(c);
+        choice = if (choices.len == 1) choices[0] else if (s.selected) |i| choices[s.hits.items[i]] else null;
+        if (choice) |item| {
+            const edit: source.Edit = .{ .kind = .type, .target = t.text, .parameter = t.is("parameter"), .value = c.print("{s} *", .{item.model.name}), .related = item.related };
+            const line = ui.div(c).row().wFull().gap(10).itemsCenter().clip().tooltip(edit.value, .{});
+            v.text(c, if (choices.len == 1) "建议类型" else "已选类型", 14, v.muted);
+            const name_cell = ui.div(c).row().w(0).grow().clip();
+            ui.text(c, edit.value, .{ .size = 15, .mono = true, .color = v.mint, .truncate = .ellipsis });
+            name_cell.end();
+            if (c.size.w >= 620) v.text(c, "应用后重新反编译，可撤销", 12, v.muted);
+            line.end();
+            if (edit.valid()) proposal = edit else v.text(c, "变量名或结构体名称不适用于类型断言。", 13, v.gold);
+        } else {
+            ui.text(c, "多个结构体符合这些访问。点击候选或按 ↑ ↓ 选择，核对下方字段后应用。", .{ .size = 13, .color = v.gold, .wrap = true });
         }
-    } else if (s.edit) |edit| {
-        const proposal = ui.div(c).row().wFull().gap(10).itemsCenter().clip();
-        v.text(c, "建议类型", 14, v.muted);
-        v.mono(c, edit.value, 16, v.mint);
-        proposal.end();
-        ui.text(c, "所有已识别的访问均与字段布局相符。应用后将重新反编译当前函数，可撤销。", .{ .size = 13, .color = v.muted, .wrap = true });
     }
-    if (s.rows.len > 0) list(c, page, s.rows) else v.space(c);
+    if (s.review.rows.len > 0) list(c, page, s.review.rows, choice) else v.space(c);
     const reason = blocked(w, page);
     if (reason) |text| ui.text(c, text, .{ .size = 13, .color = v.gold, .wrap = true });
     const footer = ui.div(c).row().wFull().itemsCenter().gap(8);
@@ -225,10 +257,8 @@ pub fn view(w: *W, c: *ui.Context) void {
     v.space(c);
     if (v.button(c, "", "关闭", "Esc", false)) return w.dismiss(c);
     if (reason == null) {
-        if (s.edit) |edit| {
-            if (v.button(c, "", "应用指针类型", if (c.size.w >= 520) "Ctrl+Enter" else "", true) or
-                (c.shortcut(.{ .key = ui.Shortcut.enter, .ctrl = true }) and !c.input.repeat))
-            {
+        if (proposal) |edit| {
+            if (v.button(c, "", "应用指针类型", if (c.size.w >= 520) "Ctrl+Enter" else "", true) or confirm) {
                 apply(w, c, page, edit);
             }
         }

@@ -46,7 +46,7 @@ const LocalTypes = struct {
         try self.items.append(a, .{ .name = try std.mem.concat(a, u8, &.{ name, " *" }), .label = label });
     }
 
-    fn parse(a: Allocator, text: []const u8) ![]const Choice {
+    fn parse(a: Allocator, text: []const u8, managed: []const u8) ![]const Choice {
         var local: LocalTypes = .{};
         for (try source.declarations(a, text)) |decl| {
             const open = std.mem.findScalar(u8, decl, '{');
@@ -78,6 +78,11 @@ const LocalTypes = struct {
                 try local.add(a, name, "别名");
             }
         }
+        var lines = std.mem.tokenizeScalar(u8, managed, '\n');
+        while (lines.next()) |line| {
+            const open = std.mem.findScalar(u8, line, '{').?;
+            try local.add(a, std.mem.trim(u8, line[7..open], " \t"), "IL2CPP");
+        }
         return local.items.items;
     }
 };
@@ -104,9 +109,9 @@ pub const State = struct {
         const target = w.source.selected(page) orelse return;
         w.input.set(page.index.typeOf(target));
         w.input.want_selection = .{ 0, w.input.text().len };
-        if (w.types.text.len != 0) {
+        if (w.types.text.len != 0 or w.types.managed.text.len != 0) {
             self.storage = .init(a);
-            self.local = LocalTypes.parse(self.storage.?.allocator(), w.types.text) catch |err| switch (err) {
+            self.local = LocalTypes.parse(self.storage.?.allocator(), w.types.text, w.types.managed.text) catch |err| switch (err) {
                 error.OutOfMemory => @panic("OOM"),
                 else => blk: {
                     w.dialog_error = "无法读取本地类型，请检查类型声明。";

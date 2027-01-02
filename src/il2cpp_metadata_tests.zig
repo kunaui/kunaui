@@ -280,8 +280,8 @@ test "IL2CPP 结构化导出可回读且重复保存不会覆盖" {
     defer a.free(dir);
     const path = try std.fs.path.join(a, &.{ dir, "data.json" });
     defer a.free(path);
-    try browser.exportFile(io, path, data, null, .json);
-    try std.testing.expectError(error.PathAlreadyExists, browser.exportFile(io, path, data, null, .h));
+    try browser.exportFile(io, path, data, null, .json, "");
+    try std.testing.expectError(error.PathAlreadyExists, browser.exportFile(io, path, data, null, .h, ""));
     const raw = try tmp.dir.readFileAlloc(io, "data.json", a, .limited(8192));
     defer a.free(raw);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, raw, .{});

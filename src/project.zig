@@ -130,11 +130,13 @@ pub const Result = struct {
     class_aliases: @import("class_aliases.zig").State = .{},
     patches: @import("arm_changes.zig").Store = .{},
     session: Session = undefined,
+    structures: @import("il2cpp_structs.zig").Catalog = .{},
 
     fn deinit(r: *Result, gpa: Allocator) void {
         if (r.inventory) |inv| inv.destroy();
         r.cache.clear(gpa);
         r.book.deinit(gpa);
+        r.structures.deinit(gpa);
         r.edits.deinit();
         r.groups.deinit(gpa);
         r.review.deinit(gpa);
@@ -153,6 +155,7 @@ pub const Result = struct {
 
 const Write = struct {
     managed: []const @import("il2cpp_symbols.zig").Image,
+    structures: *const @import("il2cpp_structs.zig").Catalog,
     inventory: *const kuna.Snapshot,
     cache: page_cache.Write,
     session: Session,
@@ -204,6 +207,7 @@ pub const Job = struct {
             }
             job.write = .{
                 .managed = w.book.managed.images,
+                .structures = &w.types.managed,
                 .inventory = inv,
                 .cache = try w.pages.capture(a),
                 .edits = try w.edits.encode(a),
@@ -285,7 +289,7 @@ pub const Job = struct {
         }
         if (job.write) |data| {
             const count = data.cache.pages.len + 1;
-            const entries = try a.alloc(db.Entry, count + @intFromBool(data.edits != null) + @intFromBool(data.managed.len != 0));
+            const entries = try a.alloc(db.Entry, count + @intFromBool(data.edits != null) + @intFromBool(data.managed.len != 0) + @intFromBool(data.structures.text.len != 0));
             job.progress.total.store(entries.len, .release);
             if (data.cache.functions) |ref| {
                 entries[0] = .{ .kind = "functions", .address = 0, .ref = ref };
@@ -305,6 +309,10 @@ pub const Job = struct {
             }
             if (data.edits) |bytes| {
                 entries[count] = .{ .kind = "edit_history", .address = 0, .payload = bytes };
+                _ = job.progress.completed.fetchAdd(1, .release);
+            }
+            if (data.structures.text.len != 0) {
+                entries[count + @intFromBool(data.edits != null)] = .{ .kind = "il2cpp_structures", .address = 0, .payload = try data.structures.encode(a) };
                 _ = job.progress.completed.fetchAdd(1, .release);
             }
             if (data.managed.len != 0) {
@@ -558,6 +566,8 @@ pub fn sync(w: *@import("workspace.zig").Workspace) void {
     w.current = w.history[w.cursor];
     w.selected_address = session.selected;
     w.types.text = w.engine.gpa.dupe(u8, session.declarations) catch @panic("OOM");
+    w.types.managed = r.structures;
+    r.structures = .{};
     w.types.globals = @import("global_types.zig").copy(w.engine.gpa, session.global_types) catch @panic("OOM");
     w.listing.enums.refresh(w);
     w.order = session.order;

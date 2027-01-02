@@ -125,6 +125,7 @@ test "伪代码查找 · Nerd Font 合字、跨词元别名、局部高亮与复
     const face = &w.fonts.active.source;
     @memcpy(face.name[0..family.len], family);
     face.len = family.len;
+    face.tracking = 2.5;
     w.book.put(a, .{ .address = 8192, .owner = 8192, .alias = "visit" });
     const prefix = "  visit(p→field + p→";
     const line = prefix ++ "field);";

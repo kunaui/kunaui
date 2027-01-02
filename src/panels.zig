@@ -157,10 +157,18 @@ pub const Panels = struct {
         const active = w.current.kind;
         if (!w.offline and !self.failed.get(.strings) and (active == .strings or (active == .references and w.page() == null))) {
             if (w.cached(.strings)) |page| {
-                if (page.strings.len > 0 and page.strings[0].xrefs == null and (active == .strings or @import("strings.zig").lookup(page, w.current.address) != null)) return .strings;
+                const native = page.native_strings orelse page.strings;
+                if (native.len > 0 and native[0].xrefs == null and (active == .strings or @import("strings.zig").lookup(page, w.current.address) != null)) return .strings;
             }
         }
         if (w.page() == null and !self.failed.get(active)) return active;
+        if (!w.offline and !self.failed.get(.pseudocode) and (active == .pseudocode or (self.split(w.current) and self.tree.isShown(id(.pseudocode).?)))) {
+            if (w.cached(.pseudocode)) |p| if (p.request.edits.len == 0) {
+                var expected: ?u64 = null;
+                _ = w.types.declarations(w).prepared(p.request.address, &.{}, &expected);
+                if (expected != p.managed_stamp) return .pseudocode;
+            };
+        }
         if (self.split(w.current)) {
             for (kinds, 0..) |kind, i| {
                 if (self.tree.isShown(@intCast(i)) and !self.failed.get(kind) and w.cached(kind) == null) return kind;

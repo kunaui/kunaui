@@ -21,6 +21,8 @@ pub const State = struct {
     job: ?*loader.Job = null,
     metadata: ?meta.Metadata = null,
     typed: bool = false,
+    prompted: bool = false,
+    structures: @import("il2cpp_import.zig").State = .{},
     path: []const u8 = "",
     query: ui.TextBuffer = .{},
     section: Section = .types,
@@ -39,6 +41,7 @@ pub const State = struct {
     symbols: @import("il2cpp_names.zig").State = .{},
     pub fn deinit(s: *State, a: A) void {
         if (s.job) |job| job.destroy();
+        s.structures.deinit();
         s.symbols.deinit(a);
         s.relation.deinit();
         if (s.arena) |*arena| arena.deinit();
@@ -52,6 +55,7 @@ pub const State = struct {
         return .{ .data = s.metadata.?, .runtime = page.object.?.il2cpp_runtime.? };
     }
     pub fn open(s: *State, w: *W) void {
+        if (w.inventory != null) s.prompted = true;
         s.exporting = null;
         s.error_text = "";
         s.status = "";
@@ -67,7 +71,17 @@ pub const State = struct {
         s.error_text = "";
         s.status = "正在读取元数据…";
     }
+    pub fn detected(w: *const W) bool {
+        const inv = w.inventory orelse return false;
+        const file = std.fs.path.basename(inv.request.path);
+        if (std.ascii.eqlIgnoreCase(file, "GameAssembly.dll") or std.ascii.eqlIgnoreCase(file, "libil2cpp.so")) return true;
+        const page = w.cached(.object) orelse return false;
+        return (page.object.?.il2cpp orelse return false).len != 0;
+    }
     pub fn sync(s: *State, w: *W) void {
+        if (!s.prompted and s.metadata == null and s.job == null and w.dialog == null and w.inventory != null and
+            w.database == null and !w.offline and w.database_path.text().len == 0 and !w.recovered and
+            w.book.managed.methods.len == 0 and !w.busy() and w.menu == null and detected(w)) w.openDialog(.il2cpp);
         const job = s.job orelse return;
         if (job.isBusy()) return;
         s.job = null;
@@ -87,6 +101,7 @@ pub const State = struct {
             return;
         };
         s.deinit(w.engine.gpa);
+        s.prompted = w.inventory != null;
         s.arena = owned.arena;
         s.metadata = owned.metadata;
         s.path = owned.path;
@@ -99,6 +114,10 @@ pub const State = struct {
         if (s.job) |job| {
             if (loader.viewProgress(job, c)) job.cancel();
             return;
+        }
+        if (detected(w)) {
+            v.text(c, "已识别 IL2CPP", 15, v.mint);
+            ui.text(c, "请选择同一构建的 global-metadata.dat。验证原生类型和偏移后，将自动添加结构体。", .{ .size = 13, .color = v.ink, .wrap = true });
         }
         const line = ui.div(c).row().wFull().itemsCenter().gap(6);
         const area = ui.div(c).row().w(0).grow();
@@ -241,9 +260,11 @@ pub const State = struct {
             w.input.want_selection = .{ 0, s.path.len };
             w.input.focus();
             s.deinit(w.engine.gpa);
+            s.prompted = true;
             c.changed = true;
             return;
         }
+        s.structures.view(w, c);
         const tabs = ui.div(c).row().wFull().gap(3).p(3).bg(v.elevated).rounded(7);
         if (v.segment(c, "类型", s.section == .types and !s.show_graph)) {
             s.show_graph = false;
@@ -302,7 +323,7 @@ pub const State = struct {
         const hint = if (s.section == .images) "点击映像或按 Enter 查看类型" else if (s.section == .types and s.links.linked > 0) "← 类型    → 方法    ↑ ↓ 选择    双击跳转" else "↑ ↓ 选择    PgUp / PgDn 翻页";
         v.text(c, if (s.status.len > 0) s.status else if (small) "" else hint, 12, if (s.status.len > 0) v.mint else v.muted);
         message.end();
-        if (v.button(c, "", "导出 C 头", "", false)) s.prepare(w, .h);
+        if (s.structures.job == null and v.button(c, "", "导出 C 头", "", false)) s.prepare(w, .h);
         if (@import("il2cpp_links.zig").State.pending(w)) {
             v.text(c, if (small) "关联中" else "等待地址索引", 12, v.muted);
         } else if (v.button(c, "", "导出 JSON", "", false)) s.prepare(w, .json);
@@ -361,6 +382,7 @@ pub const State = struct {
             const quoted = browser_text.quote(c, lit.text);
             if (v.button(c, "doc.on.doc", "复制字面量", "", false)) c.clipboard.write(c.clipboard.ctx, quoted);
             line.end();
+            @import("strings.zig").literalLinks(w, c, i);
             const box = ui.div(c).column().wFull().grow().scrollY().p(8).rounded(6).bg(v.bg);
             ui.text(c, quoted, .{ .size = 13, .mono = true, .wrap = true, .color = v.mint });
             box.end();
@@ -553,7 +575,8 @@ pub const State = struct {
             return;
         }
         if (v.button(c, "", "确认导出", "", true) or field.submitted) {
-            exportFile(w.engine.io, w.input.text(), s.metadata.?, s.context(w), format) catch |err| {
+            const layouts = if (s.typed and s.structures.message.len == 0 and s.structures.job == null) w.types.managed.text else "";
+            exportFile(w.engine.io, w.input.text(), s.metadata.?, s.context(w), format, layouts) catch |err| {
                 s.error_text = @import("export_source.zig").errorMessage(err);
                 return;
             };

@@ -23,6 +23,9 @@ pub const Runtime = struct {
     width: u8,
     types: []const Type,
     offsets: []const []const i32,
+    usages: []const [2]u64 = &.{},
+    usage_slots: []const u64 = &.{},
+    method_specs: []const u32 = &.{},
 
     fn get(r: Runtime, i: u32) ?Type {
         return if (i < r.types.len) r.types[i] else null;
@@ -99,6 +102,16 @@ pub const Context = struct {
         generics.write(ctx, &out, index) catch return info;
         out.print(" {s}", .{f.name}) catch return info;
         info.declaration = checked(out.buffered());
+        const slot = ctx.location(owner, j);
+        info.storage = slot.storage;
+        info.offset = slot.offset;
+        return info;
+    }
+
+    pub fn location(ctx: Context, owner: usize, j: usize) Field {
+        const class = ctx.data.classes[owner];
+        const index: u32 = @bitCast(class.fields[j].type_index);
+        var info: Field = .{};
         const t = ctx.runtime.get(index) orelse return info;
         info.storage = if (t.bits & 0x40 != 0) .constant else if (t.bits & 0x10 != 0) .static else if (class.value_type) .value else .instance;
         const row = ctx.runtime.offsets[owner];

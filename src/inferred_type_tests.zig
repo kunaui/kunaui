@@ -206,7 +206,7 @@ test "类型依据 · 真实 Binder 反编译悬停展示解引用所在行和�
     try finish(&state, &t);
     const before = w.source.token;
     const line = t.findText("    value = *value_00;") orelse return error.MissingAssignment;
-    const width = ui.measureText(&t.ctx, "    val", .{ .size = 14, .mono = true }, null).w;
+    const width = ui.measureText(&t.ctx, "    val", w.fonts.active.source.style(), null).w;
     t.moveTo(line.x + width, line.y + line.h / 2);
     t.advance(0.55);
     try expect(t.hasText("依据 · L10 解引用 value_00 · 来源 L4") and t.hasText("value = *value_00;"));

@@ -2,6 +2,9 @@ use super::{Image, MAX_SCAN_BYTES};
 use serde::Serialize;
 use std::collections::HashMap;
 
+#[path = "gui_il2cpp_usage.rs"]
+mod usage;
+
 const MAX_TYPES: usize = 1_000_000;
 const MAX_CLASSES: usize = 262_144;
 const MAX_OFFSETS: usize = 2_000_000;
@@ -21,6 +24,12 @@ pub struct Runtime {
     width: u8,
     types: Vec<Type>,
     offsets: Vec<Vec<i32>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    usages: Vec<(u64, u32)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    usage_slots: Vec<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    method_specs: Vec<u32>,
 }
 
 #[derive(Serialize)]
@@ -284,16 +293,19 @@ pub(super) fn scan(image: &Image<'_>) -> Option<Runtime> {
                 if found.is_some() {
                     return None;
                 }
-                found = Some((reg, std::mem::take(&mut candidate)));
+                found = Some((at, reg, std::mem::take(&mut candidate)));
             }
         }
     }
-    let (reg, mut types) = found?;
+    let (at, reg, mut types) = found?;
     reg.resolve_references(image, &mut types)?;
     Some(Runtime {
         width: width as u8,
         types,
         offsets: reg.read_offsets(image)?,
+        usages: usage::encoded(image),
+        usage_slots: usage::slots(image, at),
+        method_specs: usage::method_specs(image, at),
     })
 }
 

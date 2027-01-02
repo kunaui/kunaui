@@ -47,6 +47,9 @@ pub const Metadata = struct {
     generic_parameters: []const []const u8 = &.{},
     virtual_methods: []const u32 = &.{},
     interface_offsets: []const InterfaceOffset = &.{},
+    usage_lists: []const u8 = "",
+    usage_pairs: []const u8 = "",
+    field_refs: []const u8 = "",
 
     pub fn deinit(data: Metadata, a: A) void {
         a.free(data.literals);
@@ -370,5 +373,20 @@ pub fn parseCancelable(a: A, bytes: []const u8, cancel: ?*const std.atomic.Value
         covered += count;
     }
     if (ni != 0 and covered != nt) return invalid;
-    return .{ .version = version, .classes = classes, .fields = fs, .methods = ms, .images = imgs, .literals = literals, .parameter_defs = args, .interface_defs = interface_defs };
+    var result: Metadata = .{ .version = version, .classes = classes, .fields = fs, .methods = ms, .images = imgs, .literals = literals, .parameter_defs = args, .interface_defs = interface_defs };
+    const slot = layout.image_slot + 2;
+    if (version == 24) {
+        result.usage_lists = optionalPairs(bytes, modern, slot);
+        result.usage_pairs = optionalPairs(bytes, modern, slot + 1);
+        result.field_refs = optionalPairs(bytes, modern, slot + 2);
+    } else if (version >= 27) result.field_refs = optionalPairs(bytes, modern, slot);
+    return result;
+}
+
+fn optionalPairs(bytes: []const u8, modern: bool, slot: usize) []const u8 {
+    const end = 8 + (slot + 1) * @as(usize, if (modern) 12 else 8);
+    if (bytes.len < end or word(bytes, 8) < end) return "";
+    const table = Table.read(bytes, modern, slot) catch return "";
+    _ = table.rows(8) catch return "";
+    return table.bytes;
 }

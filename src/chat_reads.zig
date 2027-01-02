@@ -86,6 +86,7 @@ pub const Reader = struct {
         const gpa = w.engine.gpa;
         // 后台反编译期间用户仍可编辑类型库。
         if (req.kind == .pseudocode) {
+            self.library.abi = @import("field_link.zig").targetAbi(w);
             self.library.text = try gpa.dupe(u8, w.types.text);
             self.library.globals = try globals.copy(gpa, w.types.globals);
         }
@@ -98,7 +99,7 @@ pub const Reader = struct {
         const old = snap.request;
         if (old.kind != req.kind or old.address != req.address or old.size != req.size or old.extent != req.extent or
             !std.meta.eql(old.stamp, req.stamp) or !std.mem.eql(u8, old.path, req.path)) return error.ProjectChanged;
-        if (req.kind == .pseudocode and !sameLibrary(self.library, w.types.declarations())) return error.ProjectChanged;
+        if (req.kind == .pseudocode and !sameLibrary(self.library, w.types.declarations(w))) return error.ProjectChanged;
         if (snap.offline) return error.Offline;
         if (snap.problem != null) return error.AnalysisFailed;
         try w.pages.putNoClobber(w.engine.gpa, .{ .kind = req.kind, .address = req.address }, snap);

@@ -60,6 +60,9 @@ pub fn displayName(w: *const W, page: *const Page, token: usize) []const u8 {
 
 pub fn displayed(w: *const W, page: *const Page, token: usize) ?Link {
     var link = resolve(&page.index, token, w.types.text) orelse return null;
+    if (link.definition == null) {
+        if (w.types.managed.definitions.get(link.owner)) |decl| return resolve(&page.index, token, decl);
+    }
     if (w.union_choice.member(page, token, w.types.text)) |item| {
         link.name = layout.fieldName(item.name);
         link.definition.?.member = item;

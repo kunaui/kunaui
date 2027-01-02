@@ -19,6 +19,10 @@ pub fn sync(w: *W) void {
     if (s.metadata) |data| {
         s.links.sync(w, data);
         s.typed = if (page.object.?.il2cpp_runtime) |r| s.links.linked > 0 and r.matches(data) else false;
+        if (!s.typed and @import("il2cpp_browser.zig").State.detected(w)) {
+            s.structures.message = if (s.links.linked == 0) "未匹配方法，请更换同一构建的元数据。" else if (page.object.?.il2cpp_runtime == null) "缺少原生类型或字段偏移表，未添加结构体。" else "类型表不匹配，未添加结构体。";
+            if (s.links.linked == 0 or (page.object.?.il2cpp_runtime != null and index.methods.len != 0)) return;
+        }
         if (s.links.linked != 0) next = Index.collect(w.engine.gpa, data, s.links.linked, page.generation, s.context(w)) catch blk: {
             s.links.message = "符号名称无效或超出容量";
             break :blk .{};

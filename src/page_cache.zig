@@ -375,6 +375,11 @@ pub fn restore(job: anytype, data: db.Data, history: bool) !void {
             symbols = e;
             continue;
         }
+        if (std.mem.eql(u8, e.kind, "il2cpp_structures")) {
+            if (e.address != 0 or r.structures.text.len != 0) return error.InvalidDatabase;
+            r.structures = try @import("il2cpp_structs.zig").Catalog.restore(gpa, try cursor.read(e));
+            continue;
+        }
         if (std.mem.eql(u8, e.kind, "edit_history")) {
             if (e.address != 0 or edits != null) return error.InvalidDatabase;
             edits = e;
@@ -404,6 +409,9 @@ pub fn restore(job: anytype, data: db.Data, history: bool) !void {
         const page = r.cache.get(.{ .kind = .object, .address = 0 }) orelse return error.InvalidDatabase;
         const images = try std.json.parseFromSliceLeaky([]const managed.Image, a, try cursor.read(entry), .{});
         r.book.managed = try managed.Index.restore(gpa, images, page.object.?.il2cpp orelse return error.InvalidDatabase, page.generation);
+    }
+    if (r.structures.text.len != 0) {
+        if (r.cache.get(.{ .kind = .object, .address = 0 })) |page| try r.structures.migrate(gpa, page.object.?, r.book.managed.images);
     }
     if (history) if (edits) |entry| try r.edits.restore(gpa, a, &r.cache, try cursor.read(entry));
 }

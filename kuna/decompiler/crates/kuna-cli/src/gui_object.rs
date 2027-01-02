@@ -577,7 +577,7 @@ pub(crate) fn run(path: &str) -> Result<(), String> {
         arch: format!("{:?}", file.architecture()),
         image_base: kuna_analysis::loadimage_object::static_image_base(&file),
         vtable_revision: 2,
-        il2cpp_revision: 3,
+        il2cpp_revision: 4,
         ..Inventory::default()
     };
     match &file {

@@ -108,6 +108,8 @@ pub const Queue = struct {
 
     pub fn schedule(q: *Queue, w: *W) void {
         if (q.paused or q.index == stages.len or w.loading != null or w.database != null or w.types.batch != null) return;
+        if (w.dialog == .il2cpp and w.cached(.object) != null and @import("il2cpp_browser.zig").State.detected(w) and
+            (w.il2cpp.metadata == null or w.il2cpp.structures.job != null)) return;
         const inv = w.inventory.?;
         const f = inv.functions[q.entry];
         while (q.index < stages.len) : (q.index += 1) {
@@ -120,7 +122,7 @@ pub const Queue = struct {
                 .address = if (stage.kind.global()) 0 else f.address,
                 .size = f.size,
                 .extent = if (stage.kind == .pseudocode and (f.manual or f.original_size != null)) f.size else null,
-            }, w.types.declarations()) catch |err| {
+            }, w.types.declarations(w)) catch |err| {
                 q.errors[q.index] = w.engine.gpa.dupe(u8, @errorName(err)) catch @panic("OOM");
                 w.output.add(w, true, "{s} · {s}", .{ stage.name, @errorName(err) });
                 continue;
